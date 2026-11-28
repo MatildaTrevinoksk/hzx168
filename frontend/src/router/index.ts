@@ -1,0 +1,139 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { ADMIN_PATH, PRIMARY_ORIGIN, isCustomChatHost } from '@/config'
+import { useAgentSessionStore } from '@/stores/agentSession'
+import { useSessionStore } from '@/stores/session'
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    {
+      path: '/',
+      name: 'root',
+      component: () => import('@/views/cs/VisitorChat.vue'),
+      meta: { public: true, hostChat: true },
+      beforeEnter: () => {
+        if (!isCustomChatHost()) return '/login'
+      },
+    },
+    {
+      path: '/login',
+      name: 'login',
+      component: () => import('@/views/login/LoginView.vue'),
+      meta: { guestOnly: 'user' },
+    },
+    {
+      path: '/register',
+      name: 'register',
+      component: () => import('@/views/register/RegisterView.vue'),
+      meta: { guestOnly: 'user' },
+    },
+    {
+      path: '/c/:slug',
+      name: 'visitor-chat',
+      component: () => import('@/views/cs/VisitorChat.vue'),
+      meta: { public: true },
+    },
+    {
+      path: '/agent/login',
+      name: 'agent-login',
+      redirect: '/login',
+    },
+    {
+      path: '/agent',
+      component: () => import('@/views/agent/AgentLayout.vue'),
+      meta: { requiresAgent: true },
+      redirect: '/agent/chats',
+      children: [
+        {
+          path: 'chats',
+          name: 'agent-chats',
+          component: () => import('@/views/agent/AgentInbox.vue'),
+        },
+        {
+          path: 'settings',
+          name: 'agent-settings',
+          component: () => import('@/views/agent/AgentSettings.vue'),
+        },
+      ],
+    },
+    {
+      path: '/home',
+      component: () => import('@/views/team/TeamLayout.vue'),
+      meta: { requiresUser: true },
+      redirect: '/home/chats',
+      children: [
+        {
+          path: 'chats',
+          name: 'team-chats',
+          component: () => import('@/views/team/TeamInbox.vue'),
+        },
+        {
+          path: 'agents',
+          name: 'team-agents',
+          component: () => import('@/views/team/TeamAgents.vue'),
+        },
+        {
+          path: 'domains',
+          name: 'team-domains',
+          component: () => import('@/views/team/TeamDomains.vue'),
+        },
+        {
+          path: 'settings',
+          name: 'team-settings',
+          component: () => import('@/views/team/TeamSettings.vue'),
+        },
+      ],
+    },
+    {
+      path: ADMIN_PATH,
+      component: () => import('@/views/admin/AdminRoot.vue'),
+      children: [
+        {
+          path: 'users',
+          name: 'admin-users',
+          component: () => import('@/views/admin/UserList.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'invites',
+          name: 'admin-invites',
+          component: () => import('@/views/admin/InviteList.vue'),
+          meta: { requiresAdmin: true },
+        },
+      ],
+    },
+    { path: '/:pathMatch(.*)*', redirect: '/login' },
+  ],
+})
+
+router.beforeEach((to) => {
+  if (isCustomChatHost()) {
+    if (to.path === '/' || to.meta.hostChat) return true
+    if (to.path.startsWith('/c/')) return true
+    window.location.replace(`${PRIMARY_ORIGIN}${to.fullPath}`)
+    return false
+  }
+  const session = useSessionStore()
+  const agentSession = useAgentSessionStore()
+  if (to.meta.requiresUser && !session.isUser) {
+    return { path: '/login' }
+  }
+  if (to.meta.guestOnly === 'user' && session.isUser) {
+    return { path: '/home' }
+  }
+  if (to.path === '/login' && agentSession.isAgent) {
+    return { path: '/agent' }
+  }
+  if (to.meta.requiresAdmin && !session.isAdmin) {
+    return { path: ADMIN_PATH }
+  }
+  if (to.meta.requiresAgent && !agentSession.isAgent) {
+    return { path: '/login' }
+  }
+  if (to.meta.guestOnly === 'agent' && agentSession.isAgent) {
+    return { path: '/agent' }
+  }
+  return true
+})
+
+export default router

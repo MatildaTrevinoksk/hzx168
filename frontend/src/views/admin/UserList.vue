@@ -1,0 +1,430 @@
+<script setup lang="ts">
+import { onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import type { FormInstance, FormRules } from 'element-plus'
+import { Search } from '@element-plus/icons-vue'
+import * as userApi from '@/api/users'
+import type { PublicUser } from '@/types'
+import { formatSeatQuota } from '@/utils/chat'
+
+const loading = ref(false)
+const keyword = ref('')
+const users = ref<PublicUser[]>([])
+const total = ref(0)
+const page = ref(1)
+const pageSize = ref(10)
+const remarkVisible = ref(false)
+const remarkSaving = ref(false)
+const remarkFormRef = ref<FormInstance>()
+const remarkForm = reactive({
+  id: 0,
+  username: '',
+  remark: '',
+})
+
+const remarkRules: FormRules = {
+  remark: [{ max: 200, message: '备注不超过 200 个字', trigger: 'blur' }],
+}
+
+const quotaVisible = ref(false)
+const quotaSaving = ref(false)
+const quotaForm = reactive({
+  id: 0,
+  username: '',
+  mode: 'limited' as 'none' | 'unlimited' | 'limited',
+  amount: 1,
+})
+
+function quotaValue() {
+  if (quotaForm.mode === 'none') return -1
+  if (quotaForm.mode === 'unlimited') return 0
+  return quotaForm.amount
+}
+
+function openQuota(user: PublicUser) {
+  quotaForm.id = user.id
+  quotaForm.username = user.username
+  const value = user.seatQuota ?? -1
+  if (value === -1) {
+    quotaForm.mode = 'none'
+    quotaForm.amount = 1
+  } else if (value === 0) {
+    quotaForm.mode = 'unlimited'
+    quotaForm.amount = 1
+  } else {
+    quotaForm.mode = 'limited'
+    quotaForm.amount = value
+  }
+  quotaVisible.value = true
+}
+
+async function saveQuota() {
+  const seatQuota = quotaValue()
+  if (!Number.isInteger(seatQuota) || seatQuota < -1 || seatQuota > 9999) {
+    ElMessage.error('坐席数量需为 -1、0 或 1-9999 的整数')
+    return
+  }
+  if (quotaForm.mode === 'limited' && quotaForm.amount < 1) {
+    ElMessage.error('指定数量需为 1-9999')
+    return
+  }
+  quotaSaving.value = true
+  try {
+    await userApi.updateSeatQuota(quotaForm.id, seatQuota)
+    ElMessage.success('坐席数量已更新')
+    quotaVisible.value = false
+    await load()
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '更新失败')
+  } finally {
+    quotaSaving.value = false
+  }
+}
+
+async function load() {
+  loading.value = true
+  try {
+    const result = await userApi.fetchUsers({
+      keyword: keyword.value.trim(),
+      page: page.value,
+      pageSize: pageSize.value,
+    })
+    users.value = result.list
+    total.value = result.total
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '加载用户失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+function formatTime(value?: string) {
+  if (!value) return '—'
+  return new Date(value).toLocaleString('zh-CN', { hour12: false })
+}
+
+function onSearch() {
+  page.value = 1
+  load()
+}
+
+async function toggleStatus(user: PublicUser) {
+  const enabled = user.status !== 'enabled'
+  const action = enabled ? '启用' : '停用'
+  try {
+    await ElMessageBox.confirm(`确定要${action}用户「${user.username}」吗？`, '确认操作', {
+      type: 'warning',
+      confirmButtonText: action,
+      cancelButtonText: '取消',
+    })
+    await userApi.updateUserStatus(user.id, enabled)
+    ElMessage.success(`已${action}`)
+    await load()
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    ElMessage.error(error instanceof Error ? error.message : `${action}失败`)
+  }
+}
+
+function openRemark(user: PublicUser) {
+  remarkForm.id = user.id
+  remarkForm.username = user.username
+  remarkForm.remark = user.remark || ''
+  remarkVisible.value = true
+}
+
+async function saveRemark() {
+  const valid = await remarkFormRef.value?.validate().catch(() => false)
+  if (!valid) return
+  remarkSaving.value = true
+  try {
+    await userApi.updateUserRemark(remarkForm.id, remarkForm.remark)
+    ElMessage.success('备注已保存')
+    remarkVisible.value = false
+    await load()
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '保存失败')
+  } finally {
+    remarkSaving.value = false
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="page">
+    <div class="head">
+      <div>
+        <h2>用户管理</h2>
+        <p>启用或停用账号，设置坐席数量，并为用户添加备注</p>
+      </div>
+    </div>
+
+    <el-card shadow="never" class="panel">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <el-input
+            v-model="keyword"
+            placeholder="搜索用户名或备注"
+            clearable
+            class="search"
+            @keyup.enter="onSearch"
+            @clear="onSearch"
+          >
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+          </el-input>
+          <el-button type="primary" @click="onSearch">搜索</el-button>
+        </div>
+        <el-button @click="load">刷新</el-button>
+      </div>
+
+      <el-table :data="users" v-loading="loading" empty-text="暂无用户" class="desktop-table">
+        <el-table-column prop="username" label="用户名" min-width="120" />
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag :type="row.status === 'enabled' ? 'success' : 'info'" effect="light">
+              {{ row.status === 'enabled' ? '已启用' : '已停用' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="坐席数量" width="120">
+          <template #default="{ row }">{{ formatSeatQuota(row.seatQuota) }}</template>
+        </el-table-column>
+        <el-table-column prop="remark" label="备注" min-width="180">
+          <template #default="{ row }">{{ row.remark || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="注册时间" min-width="180">
+          <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="240" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              :type="row.status === 'enabled' ? 'warning' : 'success'"
+              link
+              @click="toggleStatus(row)"
+            >
+              {{ row.status === 'enabled' ? '停用' : '启用' }}
+            </el-button>
+            <el-button type="primary" link @click="openRemark(row)">备注</el-button>
+            <el-button type="primary" link @click="openQuota(row)">坐席</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div class="cards" v-loading="loading">
+        <el-empty v-if="!loading && !users.length" description="暂无用户" />
+        <el-card v-for="row in users" :key="row.id" class="user-card" shadow="never">
+          <div class="user-card-top">
+            <strong>{{ row.username }}</strong>
+            <el-tag :type="row.status === 'enabled' ? 'success' : 'info'" effect="light" size="small">
+              {{ row.status === 'enabled' ? '已启用' : '已停用' }}
+            </el-tag>
+          </div>
+          <p>坐席数量：{{ formatSeatQuota(row.seatQuota) }}</p>
+          <p>备注：{{ row.remark || '—' }}</p>
+          <p>注册时间：{{ formatTime(row.createdAt) }}</p>
+          <div class="user-card-actions">
+            <el-button :type="row.status === 'enabled' ? 'warning' : 'success'" @click="toggleStatus(row)">
+              {{ row.status === 'enabled' ? '停用' : '启用' }}
+            </el-button>
+            <el-button type="primary" plain @click="openRemark(row)">备注</el-button>
+            <el-button @click="openQuota(row)">坐席</el-button>
+          </div>
+        </el-card>
+      </div>
+
+      <div class="pager">
+        <span class="pager-total">共 {{ total }} 条</span>
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="pageSize"
+          :total="total"
+          :page-sizes="[10, 20, 50]"
+          layout="sizes, prev, pager, next"
+          background
+          @current-change="load"
+          @size-change="() => { page = 1; load() }"
+        />
+      </div>
+    </el-card>
+
+    <el-dialog v-model="remarkVisible" title="编辑备注" width="92%" style="max-width: 460px">
+      <el-form ref="remarkFormRef" :model="remarkForm" :rules="remarkRules" label-position="top">
+        <el-form-item label="用户">
+          <el-input :model-value="remarkForm.username" disabled />
+        </el-form-item>
+        <el-form-item label="备注" prop="remark">
+          <el-input
+            v-model="remarkForm.remark"
+            type="textarea"
+            :rows="3"
+            maxlength="200"
+            show-word-limit
+            placeholder="可选，给这个用户写一点说明"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="remarkVisible = false">取消</el-button>
+        <el-button type="primary" :loading="remarkSaving" @click="saveRemark">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="quotaVisible" title="设置坐席数量" width="92%" style="max-width: 460px">
+      <el-form label-position="top">
+        <el-form-item label="用户">
+          <el-input :model-value="quotaForm.username" disabled />
+        </el-form-item>
+        <el-form-item label="坐席数量">
+          <el-radio-group v-model="quotaForm.mode">
+            <el-radio value="none">不可创建（-1）</el-radio>
+            <el-radio value="unlimited">不限制（0）</el-radio>
+            <el-radio value="limited">指定数量</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="quotaForm.mode === 'limited'" label="数量">
+          <el-input-number v-model="quotaForm.amount" :min="1" :max="9999" :step="1" />
+        </el-form-item>
+        <p class="quota-hint">-1 为不可创建，0 为不限制，1-9999 为可开通的二级客服上限。</p>
+      </el-form>
+      <template #footer>
+        <el-button @click="quotaVisible = false">取消</el-button>
+        <el-button type="primary" :loading="quotaSaving" @click="saveQuota">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.page {
+  max-width: 1120px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+h2 {
+  margin: 0 0 4px;
+  font-size: 22px;
+}
+
+.head p,
+.user-card p {
+  margin: 0;
+  color: var(--hz-muted);
+  font-size: 14px;
+}
+
+.panel {
+  border-radius: 16px;
+  border: 1px solid var(--hz-line);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.search {
+  max-width: 320px;
+  width: 100%;
+}
+
+.cards {
+  display: none;
+}
+
+.user-card {
+  margin-bottom: 12px;
+  border: 1px solid var(--hz-line);
+}
+
+.user-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.user-card p {
+  margin: 4px 0;
+}
+
+.user-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.quota-hint {
+  margin: 0;
+  color: var(--hz-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.pager-total {
+  color: var(--hz-muted);
+  font-size: 14px;
+  flex: none;
+}
+
+@media (max-width: 800px) {
+  .desktop-table {
+    display: none;
+  }
+
+  .cards {
+    display: block;
+  }
+
+  .toolbar,
+  .toolbar-left {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .search {
+    max-width: none;
+  }
+
+  .pager {
+    flex-wrap: wrap;
+  }
+
+  .pager :deep(.el-pagination) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
+</style>

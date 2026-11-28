@@ -1,0 +1,61 @@
+<script setup lang="ts">
+import { computed, onMounted } from 'vue'
+import { ChatDotRound, Link, Setting, User } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
+import WorkbenchLayout from '@/components/cs/WorkbenchLayout.vue'
+import { useSessionStore } from '@/stores/session'
+import { useChatSocket } from '@/composables/useChatSocket'
+import { usePresenceStore } from '@/stores/presence'
+import { armNotifySound } from '@/utils/notifySound'
+import { useTeamStore } from '@/stores/team'
+
+const router = useRouter()
+const session = useSessionStore()
+const team = useTeamStore()
+const presence = usePresenceStore()
+
+useChatSocket({
+  token: () => session.state.token,
+  conversationId: () => null,
+  enabled: () => Boolean(session.state.token),
+  onPresence: (payload) => presence.apply(payload),
+})
+
+const menus = computed(() => {
+  const items = [{ path: '/home/chats', label: '对话', icon: ChatDotRound }]
+  if (team.showAgentsNav) items.push({ path: '/home/agents', label: '客服管理', icon: User })
+  items.push({ path: '/home/domains', label: '我的域名', icon: Link })
+  items.push({ path: '/home/settings', label: '设置', icon: Setting })
+  return items
+})
+
+const displayName = computed(
+  () => team.profile?.nickname || session.state.user?.username || '',
+)
+
+async function logout() {
+  await session.logoutUser()
+  ElMessage.success('已退出登录')
+  await router.replace('/login')
+}
+
+onMounted(() => {
+  armNotifySound()
+  team.loadProfile().catch(() => {})
+  team.loadAgents().catch(() => {})
+})
+</script>
+
+<template>
+  <WorkbenchLayout
+    :menus="menus"
+    storage-key="hzx-team-sidebar-collapsed"
+    :display-name="displayName"
+    role-label="一级团队"
+    :avatar-url="team.profile?.avatar"
+    :avatar-thumb="team.profile?.avatarThumb || team.profile?.csAvatarThumb"
+    :bar-name="session.state.user?.username"
+    @logout="logout"
+  />
+</template>

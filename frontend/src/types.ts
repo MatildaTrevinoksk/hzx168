@@ -1,0 +1,310 @@
+export type AccountStatus = 'enabled' | 'disabled'
+export type UserRole = 'user' | 'super_admin'
+export type OwnerType = 'team' | 'agent'
+export type MessageType = 'text' | 'image' | 'image_text' | 'video' | 'emoji' | 'file'
+export type SenderType = 'visitor' | 'team' | 'agent'
+
+export interface PublicUser {
+  id: number
+  username: string
+  role: UserRole
+  status: AccountStatus
+  remark: string
+  createdAt: string
+  updatedAt?: string
+  seatQuota?: number
+  csNickname?: string
+  csAvatar?: string
+  csAvatarThumb?: string
+  csAvatarOriginal?: string
+  chatSlug?: string
+  splashEnabled?: boolean
+  splashAvatar?: string
+  splashAvatarThumb?: string
+  splashAvatarOriginal?: string
+  splashWatermark?: string
+  serviceStart?: string
+  serviceEnd?: string
+  serviceTimezone?: string
+  online?: boolean
+  welcomeText?: string
+  welcomeImage?: string
+  welcomeAvatar?: string
+  welcomeAvatarThumb?: string
+  welcomeAvatarOriginal?: string
+}
+
+export interface AuthPayload {
+  role?: UserRole | 'agent'
+  token: string
+  user?: PublicUser
+  agent?: AgentProfile
+}
+
+export interface PageResult<T> {
+  list: T[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export interface InviteCode {
+  id: number
+  code: string
+  createdBy: number
+  maxUses: number
+  usedCount: number
+  status: AccountStatus
+  remark: string
+  expiresAt: string | null
+  createdAt: string
+}
+
+export interface PublicProfile {
+  ownerType: OwnerType
+  ownerId: number
+  name: string
+  nickname: string
+  avatar: string
+  avatarThumb?: string
+  avatarOriginal?: string
+  chatSlug: string
+  chatUrl: string
+  embedCode: string
+}
+
+export type TeamProfile = PublicUser & PublicProfile & {
+  seatQuota: number
+  enabledAgentCount: number
+}
+
+export interface Agent {
+  id: number
+  teamId: number
+  username: string
+  name: string
+  csNickname: string
+  csAvatar: string
+  csAvatarThumb?: string
+  csAvatarOriginal?: string
+  status: AccountStatus
+  chatSlug: string
+  chatUrl: string
+  embedCode: string
+  chatDomain?: string
+  lastLoginAt?: string | null
+  lastLoginIp?: string
+  lastLoginProvince?: string
+  lastLoginCity?: string
+  splashEnabled?: boolean
+  splashAvatar?: string
+  splashAvatarThumb?: string
+  splashAvatarOriginal?: string
+  splashWatermark?: string
+  serviceStart?: string
+  serviceEnd?: string
+  serviceTimezone?: string
+  online?: boolean
+  loggedIn?: boolean
+  welcomeText?: string
+  welcomeImage?: string
+  welcomeAvatar?: string
+  welcomeAvatarThumb?: string
+  welcomeAvatarOriginal?: string
+  createdAt: string
+  updatedAt?: string
+}
+
+export interface AgentProfile extends Agent, PublicProfile {}
+
+export interface AgentListResult {
+  list: Agent[]
+  seatQuota: number
+  enabledAgentCount: number
+}
+
+export interface LastMessage {
+  id: number
+  type: MessageType
+  content: string
+  original?: string
+  recalled: boolean
+  createdAt: string
+  fileName?: string
+  fileSize?: number
+  text?: string
+}
+
+export interface ChatMessage {
+  id: number
+  conversationId: number
+  senderType: SenderType
+  senderId: number
+  type: MessageType
+  content: string
+  thumb?: string
+  original?: string
+  createdAt: string
+  recalled?: boolean
+  recalledAt?: string | null
+  visitorReadAt?: string | null
+  fileName?: string
+  fileSize?: number
+  text?: string
+}
+
+export interface Conversation {
+  id: number
+  ownerType: OwnerType
+  ownerId: number
+  teamId: number
+  visitorId: number
+  visitorPublicId: string
+  ip?: string
+  province?: string
+  city?: string
+  deviceModel?: string
+  deviceOs?: string
+  deviceBrowser?: string
+  deviceType?: string
+  remark: string
+  reservedName?: string
+  reservedPhone?: string
+  reservedAt?: string | null
+  closedAt?: string | null
+  agentName: string
+  agentUsername: string
+  lastMessage: LastMessage | null
+  lastMessageAt: string | null
+  unreadCount: number
+  visitorOnline?: boolean
+  createdAt: string
+}
+
+export interface ConversationDetail {
+  id: number
+  ownerType: OwnerType
+  ownerId: number
+  teamId: number
+  visitorId: number
+  visitorPublicId: string
+  ip?: string
+  province?: string
+  city?: string
+  deviceModel?: string
+  deviceOs?: string
+  deviceBrowser?: string
+  deviceType?: string
+  remark: string
+  reservedName?: string
+  reservedPhone?: string
+  reservedAt?: string | null
+  closedAt?: string | null
+  agentName?: string
+  agentUsername?: string
+  lastMessageAt: string | null
+  visitorOnline?: boolean
+  createdAt: string
+}
+
+export interface UploadResult {
+  type: 'image' | 'video' | 'file'
+  url: string
+  path: string
+  name?: string
+  size?: number
+  ext?: string
+}
+
+export interface IpBlacklistItem {
+  id: number
+  ip: string
+  reason: string
+  createdByType?: string
+  createdById?: number
+  createdAt: string
+}
+
+export interface SplashFields {
+  splashEnabled?: boolean
+  splashAvatar?: string
+  splashAvatarThumb?: string
+  splashAvatarOriginal?: string
+  splashWatermark?: string
+}
+
+export interface ServiceHoursFields {
+  serviceStart?: string
+  serviceEnd?: string
+  serviceTimezone?: string
+  online?: boolean
+}
+
+export interface WelcomeFields {
+  welcomeText?: string
+  welcomeImage?: string
+  welcomeAvatar?: string
+  welcomeAvatarThumb?: string
+  welcomeAvatarOriginal?: string
+}
+
+export interface ChannelProfile {
+  nickname: string
+  avatar: string
+  avatarThumb?: string
+  avatarOriginal?: string
+  chatSlug?: string
+  ownerType?: OwnerType
+  splashEnabled?: boolean
+  splashAvatar?: string
+  splashAvatarThumb?: string
+  splashAvatarOriginal?: string
+  splashWatermark?: string
+  serviceStart?: string
+  serviceEnd?: string
+  serviceTimezone?: string
+  online?: boolean
+  welcomeText?: string
+  welcomeImage?: string
+  welcomeAvatar?: string
+  welcomeAvatarThumb?: string
+  welcomeAvatarOriginal?: string
+}
+
+export interface VisitorSession {
+  token: string
+  conversationId: number
+  visitorPublicId: string
+  profile: { nickname: string; avatar: string; avatarThumb?: string; avatarOriginal?: string; chatSlug?: string } & SplashFields & ServiceHoursFields & WelcomeFields
+  messages: ChatMessage[]
+  closedAt?: string | null
+}
+
+export interface StaffChatApi {
+  listConversations(params: {
+    keyword?: string
+    page?: number
+    pageSize?: number
+  }): Promise<PageResult<Conversation>>
+  getConversation(id: number): Promise<ConversationDetail>
+  listMessages(id: number, params?: { beforeId?: number; limit?: number }): Promise<ChatMessage[]>
+  sendMessage(id: number, payload: { type: MessageType; content: string }): Promise<ChatMessage>
+  recallMessage(id: number): Promise<ChatMessage>
+  updateRemark(id: number, remark: string): Promise<{ remark: string; updatedAt: string; reservedName?: string; reservedPhone?: string; reservedAt?: string | null }>
+  upload(file: File): Promise<UploadResult>
+  listIpBlacklist(): Promise<IpBlacklistItem[]>
+  addIpBlacklist(payload: { ip: string; reason?: string }): Promise<IpBlacklistItem>
+  removeIpBlacklist(id: number): Promise<void>
+  closeConversation(id: number): Promise<{ closedAt: string }>
+  reopenConversation(id: number): Promise<{ closedAt: string | null }>
+  hideConversation(id: number): Promise<void>
+}
+
+export interface TeamDomain {
+  domain: string
+  agentId: number | null
+  agentName?: string
+  agentUsername?: string
+  chatUrl?: string
+  chatSlug?: string
+}
