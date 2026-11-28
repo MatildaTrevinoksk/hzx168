@@ -299,5 +299,8 @@ router.delete('/ip-blacklist/:id', required, requireRole('agent'), async (req, r
   res.json({ code: 0, message: '已取消拉黑' });
 });
 
+const deployAgentRoutes = require('./deploy-agent');
+router.use(deployAgentRoutes);
+
 module.exports = router;
 

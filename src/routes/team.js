@@ -448,5 +448,8 @@ router.patch('/domains', async (req, res) => {
 });
 
 
+const deployTeamRoutes = require('./deploy-team');
+router.use(deployTeamRoutes);
+
 module.exports = router;
 

@@ -17,21 +17,29 @@ router.get('/users', async (req, res) => {
   const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 20));
   const offset = (page - 1) * pageSize;
   const params = [];
-  let where = "WHERE role = 'user'";
+  let where = "WHERE u.role = 'user'";
   if (keyword) {
     params.push(`%${keyword}%`);
-    where += ` AND (username ILIKE $${params.length} OR remark ILIKE $${params.length})`;
+    where += ` AND (u.username ILIKE $${params.length} OR u.remark ILIKE $${params.length})`;
   }
   try {
-    const totalRes = await pool.query(`SELECT COUNT(*)::int AS total FROM users ${where}`, params);
+    const totalRes = await pool.query(`SELECT COUNT(*)::int AS total FROM users u ${where}`, params);
     const listRes = await pool.query(
-      `SELECT * FROM users ${where} ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      `SELECT u.*, COALESCE((
+          SELECT json_agg(g.platform ORDER BY g.platform)
+            FROM team_platform_grants g
+           WHERE g.team_id = u.id
+        ), '[]'::json) AS platform_grants
+         FROM users u
+         ${where}
+         ORDER BY u.created_at DESC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
       [...params, pageSize, offset]
     );
     res.json({
       code: 0,
       data: {
-        list: listRes.rows.map(publicUser),
+        list: listRes.rows.map((row) => ({ ...publicUser(row), platformGrants: row.platform_grants || [] })),
         total: totalRes.rows[0].total,
         page,
         pageSize,
@@ -252,6 +260,9 @@ router.delete('/domains/:id', async (req, res) => {
   res.json({ code: 0, message: '已移除域名' });
 });
 
+
+const deployAdminRoutes = require('./deploy-admin');
+router.use(deployAdminRoutes);
 
 module.exports = router;
 

@@ -243,6 +243,93 @@ async function migrate() {
       PRIMARY KEY (conversation_id, actor_type, actor_id)
     )
   `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS deploy_platforms (
+      id         SERIAL PRIMARY KEY,
+      code       VARCHAR(32) NOT NULL UNIQUE,
+      name       VARCHAR(32) NOT NULL,
+      status     VARCHAR(20) NOT NULL DEFAULT 'enabled' CHECK (status IN ('enabled', 'disabled')),
+      app_id     TEXT NOT NULL DEFAULT '',
+      app_secret TEXT NOT NULL DEFAULT '',
+      extra      JSONB NOT NULL DEFAULT '{}'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    INSERT INTO deploy_platforms (code, name)
+    VALUES ('qwen', '千问'), ('doubao', '豆包')
+    ON CONFLICT (code) DO NOTHING
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS team_platform_grants (
+      id         SERIAL PRIMARY KEY,
+      team_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      platform   VARCHAR(32) NOT NULL REFERENCES deploy_platforms(code),
+      granted_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (team_id, platform)
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS hosted_accounts (
+      id              SERIAL PRIMARY KEY,
+      team_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      platform        VARCHAR(32) NOT NULL REFERENCES deploy_platforms(code),
+      display_name    VARCHAR(64) NOT NULL DEFAULT '',
+      account_id      VARCHAR(128) NOT NULL DEFAULT '',
+      account_name    VARCHAR(128) NOT NULL DEFAULT '',
+      status          VARCHAR(20) NOT NULL DEFAULT 'enabled' CHECK (status IN ('enabled', 'disabled', 'expired')),
+      credentials     TEXT NOT NULL DEFAULT '',
+      created_by_type VARCHAR(16) NOT NULL,
+      created_by_id   INTEGER NOT NULL,
+      last_bound_at   TIMESTAMPTZ,
+      created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_hosted_accounts_team ON hosted_accounts (team_id, platform)`);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS hosted_account_sessions (
+      id              SERIAL PRIMARY KEY,
+      team_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      platform        VARCHAR(32) NOT NULL REFERENCES deploy_platforms(code),
+      ticket          VARCHAR(64) NOT NULL UNIQUE,
+      status          VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'scanned', 'confirmed', 'expired', 'cancelled')),
+      account_id      INTEGER REFERENCES hosted_accounts(id) ON DELETE SET NULL,
+      display_name    VARCHAR(64) NOT NULL DEFAULT '',
+      account_name    VARCHAR(128) NOT NULL DEFAULT '',
+      created_by_type VARCHAR(16) NOT NULL DEFAULT 'team',
+      created_by_id   INTEGER NOT NULL DEFAULT 0,
+      expires_at      TIMESTAMPTZ NOT NULL,
+      created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_hosted_account_sessions_team ON hosted_account_sessions (team_id, created_at DESC)`);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS deploy_links (
+      id                SERIAL PRIMARY KEY,
+      team_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      hosted_account_id INTEGER NOT NULL REFERENCES hosted_accounts(id) ON DELETE CASCADE,
+      platform          VARCHAR(32) NOT NULL REFERENCES deploy_platforms(code),
+      title             VARCHAR(64) NOT NULL DEFAULT '',
+      owner_type        VARCHAR(16) NOT NULL CHECK (owner_type IN ('team', 'agent')),
+      owner_id          INTEGER NOT NULL,
+      chat_slug         VARCHAR(32) NOT NULL,
+      chat_url          TEXT NOT NULL,
+      public_id         VARCHAR(32) NOT NULL UNIQUE,
+      embed_url         TEXT NOT NULL DEFAULT '',
+      status            VARCHAR(20) NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published', 'disabled')),
+      created_by_type   VARCHAR(16) NOT NULL,
+      created_by_id     INTEGER NOT NULL,
+      published_at      TIMESTAMPTZ,
+      created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_deploy_links_team ON deploy_links (team_id, created_at DESC)`);
 }
 
 module.exports = { migrate, slug };

@@ -8,6 +8,7 @@ const adminRoutes = require('./routes/admin');
 const teamRoutes = require('./routes/team');
 const agentRoutes = require('./routes/agent');
 const csRoutes = require('./routes/cs');
+const deployPublicRoutes = require('./routes/deploy-public');
 const { migrate } = require('./db/migrate');
 const { initGeo } = require('./lib/geo');
 const { attachWs } = require('./ws');
@@ -27,6 +28,7 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/team', teamRoutes);
 app.use('/api/agent', agentRoutes);
 app.use('/api/cs', csRoutes);
+app.use('/api/deploy', deployPublicRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ code: 404, message: '接口不存在' });
