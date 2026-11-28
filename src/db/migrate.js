@@ -1,0 +1,248 @@
+const crypto = require('crypto');
+const { pool } = require('./pool');
+
+function slug() {
+  return crypto.randomBytes(9).toString('base64url');
+}
+
+async function migrate() {
+  await pool.query(`
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS seat_quota INTEGER NOT NULL DEFAULT -1;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS cs_nickname VARCHAR(32) NOT NULL DEFAULT '';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS cs_avatar TEXT NOT NULL DEFAULT '';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS chat_slug VARCHAR(32);
+
+    CREATE TABLE IF NOT EXISTS agents (
+      id            SERIAL PRIMARY KEY,
+      team_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      username      VARCHAR(50) NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      name          VARCHAR(32) NOT NULL,
+      cs_nickname   VARCHAR(32) NOT NULL DEFAULT '',
+      cs_avatar     TEXT NOT NULL DEFAULT '',
+      chat_slug     VARCHAR(32) NOT NULL UNIQUE,
+      status        VARCHAR(20) NOT NULL DEFAULT 'enabled' CHECK (status IN ('enabled', 'disabled')),
+      created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS visitors (
+      id         SERIAL PRIMARY KEY,
+      public_id  VARCHAR(32) NOT NULL UNIQUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS visitor_remarks (
+      id              SERIAL PRIMARY KEY,
+      visitor_id      INTEGER NOT NULL REFERENCES visitors(id) ON DELETE CASCADE,
+      team_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      remark          TEXT NOT NULL DEFAULT '',
+      updated_by_type VARCHAR(16) NOT NULL,
+      updated_by_id   INTEGER NOT NULL,
+      updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (visitor_id, team_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS conversations (
+      id             SERIAL PRIMARY KEY,
+      owner_type     VARCHAR(16) NOT NULL CHECK (owner_type IN ('team', 'agent')),
+      owner_id       INTEGER NOT NULL,
+      team_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      visitor_id     INTEGER NOT NULL REFERENCES visitors(id) ON DELETE CASCADE,
+      last_message_at TIMESTAMPTZ,
+      staff_read_at  TIMESTAMPTZ,
+      created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (owner_type, owner_id, visitor_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS messages (
+      id              SERIAL PRIMARY KEY,
+      conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      sender_type     VARCHAR(16) NOT NULL CHECK (sender_type IN ('visitor', 'team', 'agent')),
+      sender_id       INTEGER NOT NULL,
+      msg_type        VARCHAR(16) NOT NULL CHECK (msg_type IN ('text', 'image', 'video', 'emoji')),
+      content         TEXT NOT NULL DEFAULT '',
+      recalled        BOOLEAN NOT NULL DEFAULT FALSE,
+      recalled_at     TIMESTAMPTZ,
+      visitor_read_at TIMESTAMPTZ,
+      created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_agents_team ON agents (team_id);
+    CREATE INDEX IF NOT EXISTS idx_conversations_team ON conversations (team_id, last_message_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_conversations_owner ON conversations (owner_type, owner_id, last_message_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages (conversation_id, id);
+
+    ALTER TABLE visitors ADD COLUMN IF NOT EXISTS ip VARCHAR(64) NOT NULL DEFAULT '';
+    ALTER TABLE visitors ADD COLUMN IF NOT EXISTS province VARCHAR(32) NOT NULL DEFAULT '';
+    ALTER TABLE visitors ADD COLUMN IF NOT EXISTS city VARCHAR(32) NOT NULL DEFAULT '';
+    ALTER TABLE visitors ADD COLUMN IF NOT EXISTS user_agent VARCHAR(512) NOT NULL DEFAULT '';
+    ALTER TABLE visitors ADD COLUMN IF NOT EXISTS device_model VARCHAR(64) NOT NULL DEFAULT '';
+    ALTER TABLE visitors ALTER COLUMN device_model TYPE VARCHAR(80);
+    ALTER TABLE visitors ADD COLUMN IF NOT EXISTS device_type VARCHAR(16) NOT NULL DEFAULT '';
+    ALTER TABLE visitors ADD COLUMN IF NOT EXISTS device_os VARCHAR(64) NOT NULL DEFAULT '';
+    ALTER TABLE visitors ADD COLUMN IF NOT EXISTS device_browser VARCHAR(64) NOT NULL DEFAULT '';
+
+    ALTER TABLE agents ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
+    ALTER TABLE agents ADD COLUMN IF NOT EXISTS last_login_ip VARCHAR(64) NOT NULL DEFAULT '';
+    ALTER TABLE agents ADD COLUMN IF NOT EXISTS last_login_province VARCHAR(32) NOT NULL DEFAULT '';
+    ALTER TABLE agents ADD COLUMN IF NOT EXISTS last_login_city VARCHAR(32) NOT NULL DEFAULT '';
+
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS splash_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS splash_avatar TEXT NOT NULL DEFAULT '';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS splash_watermark VARCHAR(32) NOT NULL DEFAULT '';
+    ALTER TABLE agents ADD COLUMN IF NOT EXISTS splash_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+    ALTER TABLE agents ADD COLUMN IF NOT EXISTS splash_avatar TEXT NOT NULL DEFAULT '';
+    ALTER TABLE agents ADD COLUMN IF NOT EXISTS splash_watermark VARCHAR(32) NOT NULL DEFAULT '';
+
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS service_start VARCHAR(5) NOT NULL DEFAULT '09:00';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS service_end VARCHAR(5) NOT NULL DEFAULT '21:00';
+    ALTER TABLE agents ADD COLUMN IF NOT EXISTS service_start VARCHAR(5) NOT NULL DEFAULT '09:00';
+    ALTER TABLE agents ADD COLUMN IF NOT EXISTS service_end VARCHAR(5) NOT NULL DEFAULT '21:00';
+
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS welcome_text VARCHAR(1000) NOT NULL DEFAULT '';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS welcome_image TEXT NOT NULL DEFAULT '';
+    ALTER TABLE agents ADD COLUMN IF NOT EXISTS welcome_text VARCHAR(1000) NOT NULL DEFAULT '';
+    ALTER TABLE agents ADD COLUMN IF NOT EXISTS welcome_image TEXT NOT NULL DEFAULT '';
+
+    CREATE TABLE IF NOT EXISTS ip_blacklist (
+      id              SERIAL PRIMARY KEY,
+      team_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      ip              VARCHAR(64) NOT NULL,
+      reason          TEXT NOT NULL DEFAULT '',
+      created_by_type VARCHAR(16) NOT NULL,
+      created_by_id   INTEGER NOT NULL,
+      created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (team_id, ip)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ip_blacklist_team ON ip_blacklist (team_id);
+  `);
+
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_users_chat_slug ON users (chat_slug) WHERE chat_slug IS NOT NULL
+  `);
+
+  await pool.query(`
+    UPDATE users
+       SET chat_slug = username
+     WHERE role = 'user' AND (chat_slug IS NULL OR chat_slug = '' OR chat_slug <> username)
+  `);
+  await pool.query(`
+    UPDATE agents
+       SET chat_slug = username
+     WHERE chat_slug IS NULL OR chat_slug = '' OR chat_slug <> username
+  `);
+
+  const { rows: oldVisitors } = await pool.query(
+    `SELECT id, public_id FROM visitors WHERE public_id !~ '^[0-9A-Z]{5}$'`
+  );
+  const { genVisitorPublicId } = require('../lib/cs');
+  for (const row of oldVisitors) {
+    for (let i = 0; i < 8; i += 1) {
+      try {
+        await pool.query('UPDATE visitors SET public_id = $1 WHERE id = $2', [genVisitorPublicId(), row.id]);
+        break;
+      } catch (err) {
+        if (err.code !== '23505' || i === 7) throw err;
+      }
+    }
+  }
+
+  const { lookupGeo } = require('../lib/geo');
+  const { rows: needGeo } = await pool.query(`
+    SELECT 'visitor' AS kind, id, ip
+      FROM visitors
+     WHERE ip <> '' AND (province = '' OR city = '')
+     UNION ALL
+    SELECT 'agent', id, last_login_ip
+      FROM agents
+     WHERE last_login_ip <> '' AND (last_login_province = '' OR last_login_city = '')
+  `);
+  for (const row of needGeo) {
+    const geo = await lookupGeo(row.ip);
+    if (!geo.province && !geo.city) continue;
+    if (row.kind === 'visitor') {
+      await pool.query(
+        `UPDATE visitors
+            SET province = CASE WHEN $1 = '' THEN province ELSE $1 END,
+                city = CASE WHEN $2 = '' THEN city ELSE $2 END
+          WHERE id = $3`,
+        [geo.province, geo.city, row.id]
+      );
+    } else {
+      await pool.query(
+        `UPDATE agents
+            SET last_login_province = CASE WHEN $1 = '' THEN last_login_province ELSE $1 END,
+                last_login_city = CASE WHEN $2 = '' THEN last_login_city ELSE $2 END
+          WHERE id = $3`,
+        [geo.province, geo.city, row.id]
+      );
+    }
+  }
+
+  const constraints = await pool.query(`
+    SELECT con.conname
+      FROM pg_constraint con
+      JOIN pg_class rel ON rel.oid = con.conrelid
+     WHERE rel.relname = 'messages'
+       AND con.contype = 'c'
+       AND pg_get_constraintdef(con.oid) ILIKE '%msg_type%'
+  `);
+  for (const row of constraints.rows) {
+    await pool.query(`ALTER TABLE messages DROP CONSTRAINT ${row.conname}`);
+  }
+  await pool.query(`
+    ALTER TABLE messages
+      ADD CONSTRAINT messages_msg_type_check
+      CHECK (msg_type IN ('text', 'image', 'video', 'emoji', 'file', 'image_text'))
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS team_domains (
+      id         SERIAL PRIMARY KEY,
+      team_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      domain     VARCHAR(255) NOT NULL UNIQUE,
+      agent_id   INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_team_domains_agent
+      ON team_domains (agent_id)
+      WHERE agent_id IS NOT NULL
+  `);
+  await pool.query(`
+    INSERT INTO team_domains (team_id, domain)
+    SELECT u.id, d.domain
+      FROM users u
+      CROSS JOIN (VALUES
+        ('ywbpkj.top'),
+        ('xiaoshumeng.top'),
+        ('lkmrm.top'),
+        ('xingyiyun.top')
+      ) AS d(domain)
+     WHERE u.username = 'ck56788' AND u.role = 'user'
+    ON CONFLICT (domain) DO NOTHING
+  `);
+
+  await pool.query(`ALTER TABLE visitor_remarks ADD COLUMN IF NOT EXISTS reserved_name VARCHAR(32) NOT NULL DEFAULT ''`);
+  await pool.query(`ALTER TABLE visitor_remarks ADD COLUMN IF NOT EXISTS reserved_phone VARCHAR(20) NOT NULL DEFAULT ''`);
+  await pool.query(`ALTER TABLE visitor_remarks ADD COLUMN IF NOT EXISTS reserved_at TIMESTAMPTZ`);
+
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS welcome_avatar TEXT NOT NULL DEFAULT ''`);
+  await pool.query(`ALTER TABLE agents ADD COLUMN IF NOT EXISTS welcome_avatar TEXT NOT NULL DEFAULT ''`);
+
+  await pool.query(`ALTER TABLE conversations ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ`);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS conversation_hides (
+      conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      actor_type      VARCHAR(16) NOT NULL CHECK (actor_type IN ('team', 'agent')),
+      actor_id        INTEGER NOT NULL,
+      hidden_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (conversation_id, actor_type, actor_id)
+    )
+  `);
+}
+
+module.exports = { migrate, slug };

@@ -1,0 +1,160 @@
+const jwt = require('jsonwebtoken');
+const { pool } = require('../db/pool');
+const { publicAvatar, publicAvatarOriginal } = require('../lib/cs');
+
+function signToken(user) {
+  return jwt.sign(
+    { typ: 'user', sub: user.id, username: user.username, role: user.role },
+    process.env.JWT_SECRET,
+    { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
+  );
+}
+
+function signAgentToken(agent) {
+  return jwt.sign(
+    { typ: 'agent', sub: agent.id, teamId: agent.team_id, username: agent.username, role: 'agent' },
+    process.env.JWT_SECRET,
+    { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
+  );
+}
+
+function signVisitorToken(visitor, conversation, channel) {
+  return jwt.sign(
+    {
+      typ: 'visitor',
+      sub: visitor.id,
+      conversationId: conversation.id,
+      ownerType: channel.ownerType,
+      ownerId: channel.owner.id,
+      slug: channel.profile.chatSlug,
+    },
+    process.env.JWT_SECRET,
+    { expiresIn: process.env.VISITOR_TOKEN_EXPIRES_IN || '30d' }
+  );
+}
+
+function publicUser(row) {
+  const data = {
+    id: row.id,
+    username: row.username,
+    role: row.role,
+    status: row.status,
+    remark: row.remark,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+  if (row.role === 'user') {
+    data.seatQuota = row.seat_quota;
+    data.csNickname = row.cs_nickname || '';
+    data.csAvatar = publicAvatar(row.cs_avatar || '');
+    data.csAvatarOriginal = publicAvatarOriginal(row.cs_avatar || '');
+    data.chatSlug = row.chat_slug || '';
+  }
+  return data;
+}
+
+function getBearer(req) {
+  const header = req.headers.authorization || '';
+  return header.startsWith('Bearer ') ? header.slice(7) : '';
+}
+
+async function required(req, res, next) {
+  const token = getBearer(req);
+  if (!token) {
+    return res.status(401).json({ code: 401, message: '未登录' });
+  }
+  try {
+    const payload = jwt.verify(token, process.env.JWT_SECRET);
+    if (payload.typ === 'agent') {
+      const { rows } = await pool.query(
+        `SELECT a.*, u.status AS team_status
+           FROM agents a
+           JOIN users u ON u.id = a.team_id
+          WHERE a.id = $1`,
+        [payload.sub]
+      );
+      const agent = rows[0];
+      if (!agent) return res.status(401).json({ code: 401, message: '登录已失效' });
+      if (agent.status !== 'enabled' || agent.team_status !== 'enabled') {
+        return res.status(403).json({ code: 403, message: '账号已停用' });
+      }
+      req.actorType = 'agent';
+      req.agent = agent;
+      req.agentId = agent.id;
+      req.teamId = agent.team_id;
+      return next();
+    }
+    if (payload.typ === 'visitor') {
+      return res.status(401).json({ code: 401, message: '登录已失效' });
+    }
+    const { rows } = await pool.query('SELECT * FROM users WHERE id = $1', [payload.sub]);
+    const user = rows[0];
+    if (!user) {
+      return res.status(401).json({ code: 401, message: '登录已失效' });
+    }
+    if (user.status !== 'enabled') {
+      return res.status(403).json({ code: 403, message: '账号已停用' });
+    }
+    req.actorType = user.role === 'user' ? 'team' : user.role;
+    req.user = user;
+    if (user.role === 'user') req.teamId = user.id;
+    next();
+  } catch {
+    return res.status(401).json({ code: 401, message: '登录已失效' });
+  }
+}
+
+function requireRole(...roles) {
+  return (req, res, next) => {
+    if (req.actorType === 'agent') {
+      if (!roles.includes('agent')) {
+        return res.status(403).json({ code: 403, message: '没有权限' });
+      }
+      return next();
+    }
+    if (!req.user || !roles.includes(req.user.role)) {
+      return res.status(403).json({ code: 403, message: '没有权限' });
+    }
+    next();
+  };
+}
+
+async function requireVisitor(req, res, next) {
+  const token = getBearer(req);
+  if (!token) {
+    return res.status(401).json({ code: 401, message: '未登录' });
+  }
+  try {
+    const payload = jwt.verify(token, process.env.JWT_SECRET);
+    if (payload.typ !== 'visitor') {
+      return res.status(401).json({ code: 401, message: '登录已失效' });
+    }
+    const visitorRes = await pool.query('SELECT * FROM visitors WHERE id = $1', [payload.sub]);
+    const visitor = visitorRes.rows[0];
+    if (!visitor) return res.status(401).json({ code: 401, message: '登录已失效' });
+    const convRes = await pool.query('SELECT * FROM conversations WHERE id = $1 AND visitor_id = $2', [
+      payload.conversationId,
+      visitor.id,
+    ]);
+    const conversation = convRes.rows[0];
+    if (!conversation) return res.status(401).json({ code: 401, message: '登录已失效' });
+    req.actorType = 'visitor';
+    req.visitor = visitor;
+    req.conversation = conversation;
+    req.visitorPayload = payload;
+    next();
+  } catch {
+    return res.status(401).json({ code: 401, message: '登录已失效' });
+  }
+}
+
+module.exports = {
+  signToken,
+  signAgentToken,
+  signVisitorToken,
+  publicUser,
+  getBearer,
+  required,
+  requireRole,
+  requireVisitor,
+};
