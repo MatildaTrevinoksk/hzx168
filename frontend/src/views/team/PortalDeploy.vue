@@ -41,11 +41,11 @@ function targetEncoded(targetSlug: string): string {
   return encodeURIComponent(`${window.location.origin}/c/${targetSlug}`)
 }
 
-/** 生成带真实目标地址的入口链接 */
-function templateOf(key: string, targetSlug: string): string {
+/** 用 gov.cn 域名包住一个「已编码」的目标地址 */
+function templateOf(key: string, destEncoded: string): string {
   const host = JUMP_PRESETS[key]
-  if (!host || !targetSlug) return ''
-  return `https://${host}/capi/auth/logout?redirectUrl=${targetEncoded(targetSlug)}`
+  if (!host || !destEncoded) return ''
+  return `https://${host}/capi/auth/logout?redirectUrl=${destEncoded}`
 }
 
 /** 复制入口链接（多行时全部复制） */
@@ -74,32 +74,56 @@ function displayJump(row: PortalEntry): string {
 }
 
 /** 单选模式 → jump_url */
-function buildJumpUrl(mode: string, custom: string, targetSlug: string): string {
-  if (mode === 'shaanxi' || mode === 'weinan') return templateOf(mode, targetSlug)
+/**
+ * 生成入口链接：
+ *   目标地址 = 自定义目标链接（填了） / 客服页（没填）
+ *   再把目标 URL 编码后拼进 gov.cn 的 redirectUrl 参数
+ */
+function buildJumpUrl(mode: string, customTarget: string, targetSlug: string): string {
+  const t = String(customTarget || '').trim()
+  const dest = t
+    ? encodeURIComponent(t)
+    : (targetSlug ? targetEncoded(targetSlug) : '')
+  if (!dest) return ''
+
   if (mode === 'random') {
-    return [templateOf('shaanxi', targetSlug), templateOf('weinan', targetSlug)].filter(Boolean).join('\n')
+    return [templateOf('shaanxi', dest), templateOf('weinan', dest)].filter(Boolean).join('\n')
   }
-  if (mode === 'custom') {
-    return custom.split('\n').map((x) => x.trim()).filter(Boolean).join('\n')
+  if (mode === 'shaanxi' || mode === 'weinan') {
+    return templateOf(mode, dest)
   }
   return ''
 }
 
-/** jump_url → 单选状态 */
+/** jump_url → 单选状态（同时还原自定义目标） */
 function parseJumpUrl(raw: string): { mode: string, custom: string } {
   const lines = String(raw || '').split('\n').map((x) => x.trim()).filter(Boolean)
-  if (!lines.length) return { mode: '', custom: '' }
+  if (!lines.length) return { mode: 'random', custom: '' }
+
   const isShaanxi = (l: string) => l.includes(JUMP_PRESETS.shaanxi)
   const isWeinan = (l: string) => l.includes(JUMP_PRESETS.weinan)
   const presetOnly = lines.every((l) => isShaanxi(l) || isWeinan(l))
+
+  let mode = 'random'
   if (presetOnly) {
     const hasS = lines.some(isShaanxi)
     const hasW = lines.some(isWeinan)
-    if (hasS && hasW) return { mode: 'random', custom: '' }
-    if (hasS) return { mode: 'shaanxi', custom: '' }
-    if (hasW) return { mode: 'weinan', custom: '' }
+    mode = hasS && hasW ? 'random' : hasS ? 'shaanxi' : 'weinan'
   }
-  return { mode: 'custom', custom: lines.join('\n') }
+
+  // 从 redirectUrl= 里取出目标，若目标是客服页则视为"未填自定义"
+  let custom = ''
+  const m = lines[0].match(/redirectUrl=([^&]+)/)
+  if (m) {
+    try {
+      const dec = decodeURIComponent(m[1])
+      if (!/\/c\/[A-Za-z0-9_-]+\/?$/.test(dec)) custom = dec
+    } catch {
+      // 未编码的原样地址
+      if (!/\/c\/[A-Za-z0-9_-]+\/?$/.test(m[1])) custom = m[1]
+    }
+  }
+  return { mode, custom }
 }
 
 const canCreate = computed(() => enabled.value && targets.value.length > 0)
@@ -127,12 +151,13 @@ function openCreate() {
 async function submit() {
   submitting.value = true
   try {
-    const custom = form.value.jumpCustom.trim()
-    const jumpUrl = custom
-      ? buildJumpUrl('custom', custom, form.value.targetSlug)
-      : buildJumpUrl(form.value.jumpMode, '', form.value.targetSlug)
+    const jumpUrl = buildJumpUrl(
+      form.value.jumpMode,
+      form.value.jumpCustom,
+      form.value.targetSlug,
+    )
     if (!jumpUrl) {
-      ElMessage.warning('选「随机/陕西/渭南」需要先指定客服，或直接填写自定义目标链接')
+      ElMessage.warning('请先指定客服，或填写自定义目标链接')
       submitting.value = false
       return
     }
@@ -174,10 +199,11 @@ function editJump(row: PortalEntry) {
 async function saveJump() {
   jumpSaving.value = true
   try {
-    const custom = jumpForm.value.custom.trim()
-    const url = custom
-      ? buildJumpUrl('custom', custom, jumpRow.value!.targetSlug)
-      : buildJumpUrl(jumpForm.value.mode, '', jumpRow.value!.targetSlug)
+    const url = buildJumpUrl(
+      jumpForm.value.mode,
+      jumpForm.value.custom,
+      jumpRow.value!.targetSlug,
+    )
     await updatePortalEntry(jumpRow.value!.id, { jumpUrl: url })
     ElMessage.success('已保存')
     jumpDialogVisible.value = false
@@ -317,9 +343,9 @@ onMounted(load)
             v-model="form.jumpCustom"
             type="textarea"
             :rows="3"
-            placeholder="填写最终要跳到的地址，例如 https://example.com/page"
+            placeholder="最终落地地址，例如 https://workspace-cdn.uzone.com/xxx.html?auth_key=..."
           />
-          <div class="hint">填了这里就直接 302 到你填的地址，不再经过 gov.cn；留空则用上面的入口链接</div>
+          <div class="hint">这里填「最终落地地址」，系统会把它 URL 编码后塞进 gov.cn 的 redirectUrl 参数；留空则用客服页</div>
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.note" maxlength="200" placeholder="仅团队内部可见" />
@@ -356,7 +382,7 @@ onMounted(load)
             placeholder="填写最终要跳到的地址，例如 https://example.com/page"
           />
         </el-form-item>
-        <div class="hint">填了「自定义目标链接」就直接跳它；留空则走上面选的入口链接</div>
+        <div class="hint">填「最终落地地址」，会编码后拼进 gov.cn 的 redirectUrl；留空用客服页</div>
       </el-form>
       <template #footer>
         <el-button @click="jumpDialogVisible = false">取消</el-button>
