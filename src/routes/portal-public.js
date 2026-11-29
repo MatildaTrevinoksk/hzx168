@@ -64,9 +64,10 @@ router.get('/:slug', async (req, res) => {
 
     // 自定义跳转：jump_url 支持多行，每行一个，访问时随机挑一条
     if (row.jump_url) {
+      const chatTarget = encodeURIComponent(`${ORIGIN}/c/${row.target_slug}`);
       const list = String(row.jump_url)
         .split(/\r?\n/)
-        .map((x) => x.trim())
+        .map((x) => x.trim().replace(/\{TARGET\}/g, chatTarget))
         .filter((x) => /^https?:\/\//i.test(x));
       if (list.length) {
         const pick = list[Math.floor(Math.random() * list.length)];

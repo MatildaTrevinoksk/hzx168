@@ -18,7 +18,57 @@ const rows = ref<PortalEntry[]>([])
 
 const dialogVisible = ref(false)
 const submitting = ref(false)
-const form = ref({ title: '', targetSlug: '', note: '', jumpUrl: '' })
+const form = ref({ title: '', targetSlug: '', note: '', jumpKeys: [] as string[] })
+
+const JUMP_PRESETS: Record<string, string> = {
+  shaanxi: 'zwfw.shaanxi.gov.cn',
+  weinan: 'zwfw.weinan.gov.cn',
+}
+const JUMP_LABELS: Record<string, string> = {
+  shaanxi: '陕西省政务（zwfw.shaanxi.gov.cn）',
+  weinan: '渭南市政务（zwfw.weinan.gov.cn）',
+}
+const JUMP_CUSTOM = 'custom'
+
+const jumpDialogVisible = ref(false)
+const jumpSaving = ref(false)
+const jumpRow = ref<PortalEntry | null>(null)
+const jumpForm = ref({ keys: [] as string[], custom: '' })
+
+function templateOf(key: string): string {
+  const host = JUMP_PRESETS[key]
+  return host ? `https://${host}/capi/auth/logout?redirectUrl={TARGET}` : ''
+}
+
+/** 把多选 + 自定义 合成 jump_url（多行文本） */
+function buildJumpUrl(keys: string[], custom: string): string {
+  const lines: string[] = []
+  for (const k of keys) {
+    if (k === JUMP_CUSTOM) {
+      lines.push(...custom.split('\n').map((x) => x.trim()).filter(Boolean))
+    } else {
+      const t = templateOf(k)
+      if (t) lines.push(t)
+    }
+  }
+  return lines.join('\n')
+}
+
+/** 把已存的 jump_url 反解成多选状态 */
+function parseJumpUrl(raw: string): { keys: string[], custom: string } {
+  const keys: string[] = []
+  const customLines: string[] = []
+  for (const line of String(raw || '').split('\n').map((x) => x.trim()).filter(Boolean)) {
+    const hit = Object.keys(JUMP_PRESETS).find((k) => line.includes(JUMP_PRESETS[k]))
+    if (hit) {
+      if (!keys.includes(hit)) keys.push(hit)
+    } else {
+      customLines.push(line)
+    }
+  }
+  if (customLines.length) keys.push(JUMP_CUSTOM)
+  return { keys, custom: customLines.join('\n') }
+}
 const created = ref<PortalEntry | null>(null)
 
 const canCreate = computed(() => enabled.value && targets.value.length > 0)
@@ -39,7 +89,7 @@ async function load() {
 
 function openCreate() {
   if (!canCreate.value) return
-  form.value = { title: '', targetSlug: targets.value[0]?.slug || '', note: '', jumpUrl: '' }
+  form.value = { title: '', targetSlug: targets.value[0]?.slug || '', note: '', jumpKeys: [] }
   created.value = null
   dialogVisible.value = true
 }
@@ -55,7 +105,7 @@ async function submit() {
       title: form.value.title.trim() || undefined,
       targetSlug: form.value.targetSlug,
       note: form.value.note.trim() || undefined,
-      jumpUrl: form.value.jumpUrl.trim() || undefined,
+      jumpUrl: buildJumpUrl(form.value.jumpKeys, '') || undefined,
     })
     created.value = row
     await load()
@@ -85,25 +135,25 @@ async function toggle(row: PortalEntry) {
   }
 }
 
-async function editJump(row: PortalEntry) {
+function editJump(row: PortalEntry) {
+  jumpRow.value = row
+  const parsed = parseJumpUrl(row.jumpUrl)
+  jumpForm.value = { keys: parsed.keys, custom: parsed.custom }
+  jumpDialogVisible.value = true
+}
+
+async function saveJump() {
+  jumpSaving.value = true
   try {
-    const { value } = await ElMessageBox.prompt(
-      '每行一个链接，访问时随机轮换；留空表示取消跳转、恢复打开客服页',
-      '设置自定义跳转链接',
-      {
-        inputValue: row.jumpUrl || '',
-        inputPlaceholder: 'https://zwfw.shaanxi.gov.cn/...\nhttps://zwfw.weinan.gov.cn/...',
-        inputType: 'textarea',
-        confirmButtonText: '保存',
-        cancelButtonText: '取消',
-      },
-    )
-    await updatePortalEntry(row.id, { jumpUrl: value || '' })
-    row.jumpUrl = value || ''
+    const url = buildJumpUrl(jumpForm.value.keys, jumpForm.value.custom)
+    await updatePortalEntry(jumpRow.value!.id, { jumpUrl: url })
     ElMessage.success('已保存')
+    jumpDialogVisible.value = false
     await load()
-  } catch {
-    /* 取消 */
+  } catch (e: any) {
+    ElMessage.error(e?.message || '保存失败')
+  } finally {
+    jumpSaving.value = false
   }
 }
 
@@ -228,15 +278,22 @@ onMounted(load)
               />
             </el-select>
           </el-form-item>
-          <el-form-item label="自定义跳转链接（每行一个，随机轮换）">
-            <el-input
-              v-model="form.jumpUrl"
-              type="textarea"
-              :rows="4"
-              maxlength="2000"
-              placeholder="https://zwfw.shaanxi.gov.cn/capi/auth/logout?redirectUrl=...&#10;https://zwfw.weinan.gov.cn/capi/auth/logout?redirectUrl=...&#10;留空则打开客服页"
-            />
-            <div class="hint">支持 http:// 与 https://；多行则每次访问随机选一条，两条入口自动轮换</div>
+          <el-form-item label="自定义跳转链接">
+            <el-select
+              v-model="form.jumpKeys"
+              multiple
+              clearable
+              placeholder="不选则打开客服页"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="(label, key) in JUMP_LABELS"
+                :key="key"
+                :label="label"
+                :value="key"
+              />
+            </el-select>
+            <div class="hint">可多选，选中多个时每次访问随机轮换；留空则打开客服页</div>
           </el-form-item>
           <el-form-item label="备注">
             <el-input v-model="form.note" maxlength="200" placeholder="仅团队内部可见" />
@@ -249,6 +306,41 @@ onMounted(load)
           <el-button @click="dialogVisible = false">取消</el-button>
           <el-button type="primary" :loading="submitting" @click="submit">创建</el-button>
         </template>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="jumpDialogVisible" title="设置自定义跳转" width="92%" style="max-width: 520px">
+      <el-form label-position="top">
+        <el-form-item label="选择入口（可多选，随机轮换）">
+          <el-select
+            v-model="jumpForm.keys"
+            multiple
+            clearable
+            placeholder="不选则打开客服页"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="(label, key) in JUMP_LABELS"
+              :key="key"
+              :label="label"
+              :value="key"
+            />
+            <el-option label="自定义链接" value="custom" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="jumpForm.keys.includes('custom')" label="自定义链接（每行一个）">
+          <el-input
+            v-model="jumpForm.custom"
+            type="textarea"
+            :rows="3"
+            placeholder="https://your-domain.com/path"
+          />
+        </el-form-item>
+        <div class="hint">选中多个时每次访问随机挑一条；全部清空 = 恢复打开客服页</div>
+      </el-form>
+      <template #footer>
+        <el-button @click="jumpDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="jumpSaving" @click="saveJump">保存</el-button>
       </template>
     </el-dialog>
   </div>
