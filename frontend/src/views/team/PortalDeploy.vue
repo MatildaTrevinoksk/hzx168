@@ -25,10 +25,10 @@ const JUMP_PRESETS: Record<string, string> = {
   weinan: 'zwfw.weinan.gov.cn',
 }
 const JUMP_OPTIONS = [
+  { value: 'random', label: '随机轮换（陕西 + 渭南，每次随机一条）' },
   { value: 'shaanxi', label: '陕西省政务（zwfw.shaanxi.gov.cn）' },
   { value: 'weinan', label: '渭南市政务（zwfw.weinan.gov.cn）' },
-  { value: 'random', label: '随机（陕西 + 渭南，每次随机一条）' },
-  { value: 'custom', label: '自定义链接' },
+  { value: 'custom', label: '自定义链接（手动填写）' },
 ]
 
 const jumpDialogVisible = ref(false)
@@ -192,7 +192,7 @@ onMounted(load)
     <header class="head">
       <div>
         <h1>入口部署</h1>
-        <p class="sub">创建对外访问入口，打开后直接进入对应客服的会话窗口。</p>
+        <p class="sub">创建对外访问入口，打开后直接进入对应客服的会话窗口。<el-tag size="small" type="success" effect="plain" style="margin-left:8px">v3 · 单选 + 随机轮换</el-tag></p>
       </div>
       <div class="tools">
         <el-button @click="load">刷新</el-button>
@@ -300,7 +300,7 @@ onMounted(load)
               placeholder="每行一个 https://..."
               style="margin-top: 8px"
             />
-            <div class="hint">只能选一个；选「随机」时每次访问在陕西/渭南之间随机</div>
+            <div class="hint">只能选一个；第 1 项「随机轮换」= 每次访问在陕西/渭南之间随机；清空 = 打开客服页</div>
           </el-form-item>
           <el-form-item label="备注">
             <el-input v-model="form.note" maxlength="200" placeholder="仅团队内部可见" />
@@ -341,7 +341,7 @@ onMounted(load)
             placeholder="https://your-domain.com/path"
           />
         </el-form-item>
-        <div class="hint">只能选一个；清空 = 恢复打开客服页；选「随机」= 每次在陕西/渭南之间随机</div>
+        <div class="hint">只能选一个；第 1 项「随机轮换」= 每次访问在陕西/渭南之间随机；清空 = 打开客服页</div>
       </el-form>
       <template #footer>
         <el-button @click="jumpDialogVisible = false">取消</el-button>
