@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { DArrowLeft, DArrowRight, Menu, Ticket, UserFilled } from '@element-plus/icons-vue'
+import { Connection, DArrowLeft, DArrowRight, Menu, Ticket, UserFilled } from '@element-plus/icons-vue'
 import LogoMark from '@/components/LogoMark.vue'
 import { ADMIN_PATH } from '@/config'
 import { useSessionStore } from '@/stores/session'
@@ -17,6 +17,7 @@ const collapsed = ref(localStorage.getItem(SIDEBAR_KEY) === '1')
 const menus = [
   { path: `${ADMIN_PATH}/users`, label: '用户管理', icon: UserFilled },
   { path: `${ADMIN_PATH}/invites`, label: '邀请码', icon: Ticket },
+  { path: `${ADMIN_PATH}/deploy`, label: '部署接口', icon: Connection },
 ]
 
 const active = computed(() => route.path)

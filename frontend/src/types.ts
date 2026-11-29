@@ -32,6 +32,7 @@ export interface PublicUser {
   welcomeAvatar?: string
   welcomeAvatarThumb?: string
   welcomeAvatarOriginal?: string
+  platformGrants?: string[]
 }
 
 export interface AuthPayload {
@@ -307,4 +308,89 @@ export interface TeamDomain {
   agentUsername?: string
   chatUrl?: string
   chatSlug?: string
+}
+
+export type PlatformCode = 'qwen' | 'doubao'
+export type PlatformStatus = 'enabled' | 'disabled'
+export type HostedAccountStatus = 'enabled' | 'disabled' | 'revoked'
+export type QrSessionStatus = 'pending' | 'scanned' | 'confirmed' | 'expired' | 'cancelled'
+export type DeployLinkStatus = 'published' | 'disabled' | 'revoked'
+
+export interface AdminDeployPlatform {
+  name: string
+  status?: PlatformStatus
+  code?: string
+}
+
+export interface TeamPlatformGrant {
+  platform: string
+  name: string
+  grantedAt: string
+}
+
+export interface PlatformGrantPayload {
+  list: TeamPlatformGrant[]
+  platforms: string[]
+}
+
+export interface TeamDeployPlatform {
+  code: string
+  name: string
+  status: PlatformStatus
+}
+
+export interface HostedAccount {
+  id: number
+  platform: string
+  platformName: string
+  displayName: string
+  accountName: string
+  accountId: string
+  status: HostedAccountStatus
+  usable: boolean
+  lastBoundAt?: string | null
+  createdAt: string
+  updatedAt?: string
+}
+
+export interface QrHostSession {
+  id: number
+  platform: string
+  platformName: string
+  ticket: string
+  status: QrSessionStatus
+  qrContent: string
+  expiresAt: string
+  accountId?: number | null
+  createdAt: string
+  account?: HostedAccount
+}
+
+export interface DeployTarget {
+  ownerType: OwnerType
+  ownerId: number
+  ownerName: string
+  chatSlug: string
+  chatUrl: string
+}
+
+export interface DeployLink {
+  id: number
+  platform: string
+  platformName: string
+  title: string
+  hostedAccountId: number
+  accountName: string
+  ownerType: OwnerType
+  ownerId: number
+  ownerName: string
+  chatSlug: string
+  chatUrl: string
+  publicId: string
+  embedUrl: string
+  status: DeployLinkStatus
+  usable: boolean
+  publishedAt?: string | null
+  createdAt: string
+  updatedAt?: string
 }

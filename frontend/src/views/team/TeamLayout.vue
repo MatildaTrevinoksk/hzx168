@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { ChatDotRound, Link, Setting, User } from '@element-plus/icons-vue'
+import { Cellphone, ChatDotRound, Link, Setting, Share, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import WorkbenchLayout from '@/components/cs/WorkbenchLayout.vue'
 import { useSessionStore } from '@/stores/session'
 import { useChatSocket } from '@/composables/useChatSocket'
@@ -11,6 +11,7 @@ import { armNotifySound } from '@/utils/notifySound'
 import { useTeamStore } from '@/stores/team'
 
 const router = useRouter()
+const route = useRoute()
 const session = useSessionStore()
 const team = useTeamStore()
 const presence = usePresenceStore()
@@ -26,6 +27,12 @@ const menus = computed(() => {
   const items = [{ path: '/home/chats', label: '对话', icon: ChatDotRound }]
   if (team.showAgentsNav) items.push({ path: '/home/agents', label: '客服管理', icon: User })
   items.push({ path: '/home/domains', label: '我的域名', icon: Link })
+  const onDeployPage =
+    route.path.startsWith('/home/hosted-accounts') || route.path.startsWith('/home/deploy-links')
+  if (team.showDeployNav || onDeployPage) {
+    items.push({ path: '/home/hosted-accounts', label: '托管账号', icon: Cellphone })
+    items.push({ path: '/home/deploy-links', label: '部署链接', icon: Share })
+  }
   items.push({ path: '/home/settings', label: '设置', icon: Setting })
   return items
 })
@@ -44,6 +51,7 @@ onMounted(() => {
   armNotifySound()
   team.loadProfile().catch(() => {})
   team.loadAgents().catch(() => {})
+  team.loadDeployNav().catch(() => {})
 })
 </script>
 
