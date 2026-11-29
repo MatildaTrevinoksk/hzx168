@@ -102,3 +102,8 @@ export async function updateDeployLink(
 export async function deleteDeployLink(id: number): Promise<void> {
   await http.delete(`/team/deploy-links/${id}`)
 }
+
+export async function deleteDeployLinks(ids: number[]): Promise<{ deleted: number }> {
+  const { data } = await http.delete('/team/deploy-links', { data: { ids } })
+  return unwrap(data)
+}
