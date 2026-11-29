@@ -78,6 +78,16 @@ const router = createRouter({
           component: () => import('@/views/team/TeamDomains.vue'),
         },
         {
+          path: 'hosted-accounts',
+          name: 'team-hosted-accounts',
+          component: () => import('@/views/team/HostedAccounts.vue'),
+        },
+        {
+          path: 'deploy-links',
+          name: 'team-deploy-links',
+          component: () => import('@/views/team/DeployLinks.vue'),
+        },
+        {
           path: 'settings',
           name: 'team-settings',
           component: () => import('@/views/team/TeamSettings.vue'),
@@ -98,6 +108,12 @@ const router = createRouter({
           path: 'invites',
           name: 'admin-invites',
           component: () => import('@/views/admin/InviteList.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'deploy',
+          name: 'admin-deploy',
+          component: () => import('@/views/admin/DeployPlatforms.vue'),
           meta: { requiresAdmin: true },
         },
       ],
