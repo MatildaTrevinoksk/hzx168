@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import type { FormInstance, FormRules } from 'element-plus'
+import type { FormInstance, FormRules, TableInstance } from 'element-plus'
 import * as deployApi from '@/api/deploy'
 import { useTeamStore } from '@/stores/team'
 import { copyText } from '@/utils/chat'
@@ -12,6 +12,9 @@ const router = useRouter()
 const team = useTeamStore()
 const loading = ref(false)
 const links = ref<DeployLink[]>([])
+const tableRef = ref<TableInstance>()
+const selectedIds = ref<number[]>([])
+let applyingCardSelection = false
 const accounts = ref<HostedAccount[]>([])
 const targets = ref<DeployTarget[]>([])
 const createVisible = ref(false)
@@ -37,6 +40,17 @@ const formRules: FormRules = {
 }
 
 const usableAccounts = computed(() => accounts.value.filter((item) => item.usable))
+
+const selectedCount = computed(() => {
+  const present = new Set(links.value.map((row) => row.id))
+  return selectedIds.value.filter((id) => present.has(id)).length
+})
+
+const allSelected = computed(
+  () => links.value.length > 0 && links.value.every((row) => selectedIds.value.includes(row.id)),
+)
+
+const someSelected = computed(() => selectedCount.value > 0 && !allSelected.value)
 
 function formatTime(value?: string | null) {
   if (!value) return '—'
@@ -239,12 +253,91 @@ async function removeLink(row: DeployLink) {
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
     )
     await deployApi.deleteDeployLink(row.id)
+    applyingCardSelection = true
+    try {
+      tableRef.value?.toggleRowSelection(row, false)
+    } finally {
+      applyingCardSelection = false
+    }
     links.value = links.value.filter((item) => item.id !== row.id)
+    selectedIds.value = selectedIds.value.filter((id) => id !== row.id)
     team.setDeployLinks(links.value)
     ElMessage.success('已删除')
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
     ElMessage.error(errorMessage(error, '删除失败'))
+  }
+}
+
+function onSelectionChange(rows: DeployLink[]) {
+  if (applyingCardSelection) return
+  const present = new Set(links.value.map((row) => row.id))
+  selectedIds.value = rows.map((row) => row.id).filter((id) => present.has(id))
+}
+
+function isSelected(id: number) {
+  return selectedIds.value.includes(id)
+}
+
+function onCardCheck(row: DeployLink, value: unknown) {
+  const checked = value === true
+  const next = new Set(selectedIds.value)
+  if (checked) next.add(row.id)
+  else next.delete(row.id)
+  selectedIds.value = links.value.map((item) => item.id).filter((id) => next.has(id))
+  const table = tableRef.value
+  if (!table) return
+  applyingCardSelection = true
+  try {
+    table.toggleRowSelection(row, checked)
+  } finally {
+    applyingCardSelection = false
+  }
+}
+
+function onToggleAllCards(value: unknown) {
+  const checked = value === true
+  selectedIds.value = checked ? links.value.map((row) => row.id) : []
+  const table = tableRef.value
+  if (!table) return
+  applyingCardSelection = true
+  try {
+    if (checked) {
+      for (const row of links.value) table.toggleRowSelection(row, true)
+    } else {
+      table.clearSelection()
+    }
+  } finally {
+    applyingCardSelection = false
+  }
+}
+
+async function removeSelected() {
+  const present = new Set(links.value.map((row) => row.id))
+  const ids = selectedIds.value.filter((id) => present.has(id))
+  if (!ids.length) return
+  try {
+    await ElMessageBox.confirm(
+      `确定删除选中的 ${ids.length} 条部署链接？删除后无法恢复。`,
+      '批量删除',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  try {
+    const result = await deployApi.deleteDeployLinks(ids)
+    ElMessage.success(`已删除 ${result?.deleted ?? ids.length} 条`)
+    selectedIds.value = []
+    applyingCardSelection = true
+    try {
+      tableRef.value?.clearSelection()
+    } finally {
+      applyingCardSelection = false
+    }
+    await load()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '批量删除失败'))
   }
 }
 
@@ -269,10 +362,23 @@ onMounted(load)
     <el-card v-loading="loading" shadow="never" class="panel">
       <div class="toolbar">
         <span class="muted">共 {{ links.length }} 条</span>
-        <el-button @click="load">刷新</el-button>
+        <div class="toolbar-actions">
+          <el-button type="danger" plain :disabled="!selectedCount" @click="removeSelected">
+            批量删除{{ selectedCount ? `（${selectedCount}）` : '' }}
+          </el-button>
+          <el-button @click="load">刷新</el-button>
+        </div>
       </div>
 
-      <el-table :data="links" empty-text="暂无部署链接" class="desktop-table">
+      <el-table
+        ref="tableRef"
+        :data="links"
+        row-key="id"
+        empty-text="暂无部署链接"
+        class="desktop-table"
+        @selection-change="onSelectionChange"
+      >
+        <el-table-column type="selection" width="46" />
         <el-table-column label="名称" min-width="180">
           <template #default="{ row }">{{ linkTitle(row) }}</template>
         </el-table-column>
@@ -318,10 +424,18 @@ onMounted(load)
       </el-table>
 
       <div class="cards">
+        <div v-if="links.length" class="card-select">
+          <el-checkbox :model-value="allSelected" :indeterminate="someSelected" @change="onToggleAllCards">
+            全选
+          </el-checkbox>
+        </div>
         <el-empty v-if="!loading && !links.length" description="暂无部署链接" />
         <el-card v-for="row in links" :key="row.id" class="item-card" shadow="never">
           <div class="item-top">
-            <strong>{{ linkTitle(row) }}</strong>
+            <div class="item-title">
+              <el-checkbox :model-value="isSelected(row.id)" @change="onCardCheck(row, $event)" />
+              <strong>{{ linkTitle(row) }}</strong>
+            </div>
             <el-tag :type="statusType(row)" effect="light" size="small">{{ statusLabel(row) }}</el-tag>
           </div>
           <p>平台：{{ row.platformName }}</p>
@@ -444,9 +558,12 @@ h2 {
 }
 
 .toolbar,
+.toolbar-actions,
 .item-top,
+.item-title,
 .item-actions,
-.link-cell {
+.link-cell,
+.card-select {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -455,6 +572,22 @@ h2 {
 .toolbar {
   justify-content: space-between;
   margin-bottom: 16px;
+}
+
+.toolbar-actions {
+  flex-wrap: wrap;
+}
+
+.card-select {
+  margin-bottom: 12px;
+}
+
+.item-title {
+  min-width: 0;
+}
+
+.item-title strong {
+  min-width: 0;
 }
 
 .link-cell {
@@ -557,6 +690,10 @@ h2 {
   .toolbar {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .toolbar-actions .el-button {
+    flex: 1;
   }
 
   .desktop-table {
