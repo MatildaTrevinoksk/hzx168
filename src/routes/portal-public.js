@@ -76,6 +76,9 @@ router.get('/:slug', async (req, res) => {
       }
     }
 
+    if (!row.target_slug) {
+      return renderMessagePage(res, 404, '无法打开', '该入口未配置跳转链接', { embeddable: true });
+    }
     const target = await loadTarget(row.target_slug);
     if (!target) {
       return renderMessagePage(res, 404, '无法打开', '客服不存在或已停用', { embeddable: true });

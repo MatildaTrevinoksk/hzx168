@@ -125,8 +125,8 @@ function openCreate() {
 }
 
 async function submit() {
-  if (!form.value.targetSlug) {
-    ElMessage.warning('请选择要指向的客服')
+  if (!form.value.targetSlug && form.value.jumpMode !== 'custom') {
+    ElMessage.warning('要么选择客服，要么把跳转选成「自定义链接」并填写地址')
     return
   }
   submitting.value = true
@@ -242,7 +242,7 @@ onMounted(load)
         </template>
       </el-table-column>
       <el-table-column label="指向客服" min-width="150">
-        <template #default="{ row }">{{ targetName(row.targetSlug) }}</template>
+        <template #default="{ row }">{{ row.targetSlug ? targetName(row.targetSlug) : '—' }}</template>
       </el-table-column>
       <el-table-column label="自定义跳转" min-width="320">
         <template #default="{ row }">
@@ -279,8 +279,8 @@ onMounted(load)
         <el-form-item label="入口名称">
           <el-input v-model="form.title" maxlength="64" placeholder="例如：在线咨询" />
         </el-form-item>
-        <el-form-item label="指向客服" required>
-          <el-select v-model="form.targetSlug" placeholder="选择客服" style="width: 100%">
+        <el-form-item label="指向客服（可空）">
+          <el-select v-model="form.targetSlug" clearable placeholder="不选则必须自己填跳转链接" style="width: 100%">
             <el-option
               v-for="t in targets"
               :key="t.slug"

@@ -142,16 +142,17 @@ async function createEntry(teamId, input) {
   if (title.length > 64) return { error: 400, message: '名称需不超过 64 字' };
 
   const targetSlug = typeof input.targetSlug === 'string' ? input.targetSlug.trim() : '';
-  if (!targetSlug) return { error: 400, message: '请选择要指向的客服' };
 
-  // 目标必须是本团队自己的客服或坐席
-  const own = await pool.query(
-    `SELECT 1 FROM users WHERE id = $1 AND chat_slug = $2
-     UNION ALL
-     SELECT 1 FROM agents WHERE team_id = $1 AND chat_slug = $2`,
-    [teamId, targetSlug]
-  );
-  if (!own.rows.length) return { error: 400, message: '只能指向本团队的客服或坐席' };
+  // targetSlug 可空：空着就必须有自定义跳转链接
+  if (targetSlug) {
+    const own = await pool.query(
+      `SELECT 1 FROM users WHERE id = $1 AND chat_slug = $2
+       UNION ALL
+       SELECT 1 FROM agents WHERE team_id = $1 AND chat_slug = $2`,
+      [teamId, targetSlug]
+    );
+    if (!own.rows.length) return { error: 400, message: '只能指定本团队的客服或座席' };
+  }
 
   const note = typeof input.note === 'string' ? input.note.trim().slice(0, 200) : '';
 
@@ -163,6 +164,10 @@ async function createEntry(teamId, input) {
     return { error: 400, message: '每行跳转链接都必须以 http:// 或 https:// 开头' };
   }
 
+  if (!targetSlug && !jumpUrl) {
+    return { error: 400, message: '要么选择客服，要么填写自定义跳转链接' };
+  }
+
   for (let i = 0; i < 5; i += 1) {
     const slug = genSlug();
     try {
@@ -170,7 +175,7 @@ async function createEntry(teamId, input) {
         `INSERT INTO portal_entries (team_id, title, slug, target_slug, status, note, jump_url)
          VALUES ($1, $2, $3, $4, 'enabled', $5, $6)
          RETURNING *`,
-        [teamId, title || targetSlug, slug, targetSlug, note, jumpUrl]
+        [teamId, title || targetSlug || slug, slug, targetSlug || '', note, jumpUrl]
       );
       return { row: publicEntry(rows[0]) };
     } catch (err) {
