@@ -36,16 +36,32 @@ const jumpSaving = ref(false)
 const jumpRow = ref<PortalEntry | null>(null)
 const jumpForm = ref({ mode: '', custom: '' })
 
-function templateOf(key: string): string {
+/** 客服页地址（已 URL 编码），用于拼进 redirectUrl */
+function targetEncoded(targetSlug: string): string {
+  return encodeURIComponent(`${window.location.origin}/c/${targetSlug}`)
+}
+
+/** 生成带真实目标地址的入口链接 */
+function templateOf(key: string, targetSlug: string): string {
   const host = JUMP_PRESETS[key]
-  return host ? `https://${host}/capi/auth/logout?redirectUrl={TARGET}` : ''
+  if (!host || !targetSlug) return ''
+  return `https://${host}/capi/auth/logout?redirectUrl=${targetEncoded(targetSlug)}`
+}
+
+/** 表格展示用：把历史数据里的 {TARGET} 也替换掉，保证复制出来就能用 */
+function displayJump(row: PortalEntry): string {
+  return String(row.jumpUrl || '')
+    .split('\n')
+    .map((l) => l.trim().replace(/\{TARGET\}/g, targetEncoded(row.targetSlug)))
+    .filter(Boolean)
+    .join('\n')
 }
 
 /** 单选模式 → jump_url */
-function buildJumpUrl(mode: string, custom: string): string {
-  if (mode === 'shaanxi' || mode === 'weinan') return templateOf(mode)
+function buildJumpUrl(mode: string, custom: string, targetSlug: string): string {
+  if (mode === 'shaanxi' || mode === 'weinan') return templateOf(mode, targetSlug)
   if (mode === 'random') {
-    return [templateOf('shaanxi'), templateOf('weinan')].filter(Boolean).join('\n')
+    return [templateOf('shaanxi', targetSlug), templateOf('weinan', targetSlug)].filter(Boolean).join('\n')
   }
   if (mode === 'custom') {
     return custom.split('\n').map((x) => x.trim()).filter(Boolean).join('\n')
@@ -103,7 +119,7 @@ async function submit() {
       title: form.value.title.trim() || undefined,
       targetSlug: form.value.targetSlug,
       note: form.value.note.trim() || undefined,
-      jumpUrl: buildJumpUrl(form.value.jumpMode, form.value.jumpCustom) || undefined,
+      jumpUrl: buildJumpUrl(form.value.jumpMode, form.value.jumpCustom, form.value.targetSlug) || undefined,
     })
     dialogVisible.value = false
     await load()
@@ -137,7 +153,7 @@ function editJump(row: PortalEntry) {
 async function saveJump() {
   jumpSaving.value = true
   try {
-    const url = buildJumpUrl(jumpForm.value.mode, jumpForm.value.custom)
+    const url = buildJumpUrl(jumpForm.value.mode, jumpForm.value.custom, jumpRow.value!.targetSlug)
     await updatePortalEntry(jumpRow.value!.id, { jumpUrl: url })
     ElMessage.success('已保存')
     jumpDialogVisible.value = false
@@ -214,7 +230,7 @@ onMounted(load)
       </el-table-column>
       <el-table-column label="自定义跳转" min-width="220">
         <template #default="{ row }">
-          <div v-if="row.jumpUrl" class="url multi">{{ row.jumpUrl }}</div>
+          <div v-if="row.jumpUrl" class="url multi">{{ displayJump(row) }}</div>
           <span v-else class="mono">未设置</span>
         </template>
       </el-table-column>
