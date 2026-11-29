@@ -48,6 +48,22 @@ function templateOf(key: string, targetSlug: string): string {
   return `https://${host}/capi/auth/logout?redirectUrl=${targetEncoded(targetSlug)}`
 }
 
+/** 复制入口链接（多行时全部复制） */
+function copyJump(row: PortalEntry) {
+  const text = displayJump(row)
+  if (!text) {
+    ElMessage.warning('该入口没有配置跳转链接')
+    return
+  }
+  navigator.clipboard.writeText(text).then(
+    () => {
+      const n = text.split('\n').filter(Boolean).length
+      ElMessage.success(n > 1 ? `已复制 ${n} 条链接（随机轮换）` : '链接已复制')
+    },
+    () => ElMessage.error('复制失败，请手动选中复制'),
+  )
+}
+
 /** 表格展示用：把历史数据里的 {TARGET} 也替换掉，保证复制出来就能用 */
 function displayJump(row: PortalEntry): string {
   return String(row.jumpUrl || '')
@@ -228,9 +244,12 @@ onMounted(load)
       <el-table-column label="指向客服" min-width="150">
         <template #default="{ row }">{{ targetName(row.targetSlug) }}</template>
       </el-table-column>
-      <el-table-column label="自定义跳转" min-width="220">
+      <el-table-column label="自定义跳转" min-width="320">
         <template #default="{ row }">
-          <div v-if="row.jumpUrl" class="url multi">{{ displayJump(row) }}</div>
+          <div v-if="row.jumpUrl" class="jump-cell">
+            <div class="url multi">{{ displayJump(row) }}</div>
+            <el-button type="primary" link @click="copyJump(row)">复制链接</el-button>
+          </div>
           <span v-else class="mono">未设置</span>
         </template>
       </el-table-column>
@@ -355,6 +374,8 @@ h1 { font-size: 18px; margin: 0 0 6px; }
 .tip { margin-bottom: 14px; }
 .hint { font-size: 12px; color: #8a97a6; margin-top: 4px; line-height: 1.4; }
 .url.multi { white-space: pre-line; max-height: 66px; overflow: hidden; }
+.jump-cell { display: flex; align-items: flex-start; gap: 8px; }
+.jump-cell .url { flex: 1; min-width: 0; }
 .name { font-weight: 600; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #6b7c7c; word-break: break-all; }
 .url-row { display: flex; align-items: center; gap: 8px; }
