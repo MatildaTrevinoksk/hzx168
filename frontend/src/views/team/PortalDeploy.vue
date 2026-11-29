@@ -125,26 +125,22 @@ function openCreate() {
 }
 
 async function submit() {
-  if (!form.value.jumpMode) {
-    ElMessage.warning('请选择自定义跳转链接（默认「随机轮换」）')
-    return
-  }
-  if (form.value.jumpMode === 'custom') {
-    if (!form.value.jumpCustom.trim()) {
-      ElMessage.warning('选了「自定义链接」，请把地址填上')
-      return
-    }
-  } else if (!form.value.targetSlug) {
-    ElMessage.warning('选「随机/陕西/渭南」需要指定客服（用于生成跳转目标）')
-    return
-  }
   submitting.value = true
   try {
+    const custom = form.value.jumpCustom.trim()
+    const jumpUrl = custom
+      ? buildJumpUrl('custom', custom, form.value.targetSlug)
+      : buildJumpUrl(form.value.jumpMode, '', form.value.targetSlug)
+    if (!jumpUrl) {
+      ElMessage.warning('选「随机/陕西/渭南」需要先指定客服，或直接填写自定义目标链接')
+      submitting.value = false
+      return
+    }
     await createPortalEntry({
       title: form.value.title.trim() || undefined,
       targetSlug: form.value.targetSlug,
       note: form.value.note.trim() || undefined,
-      jumpUrl: buildJumpUrl(form.value.jumpMode, form.value.jumpCustom, form.value.targetSlug) || undefined,
+      jumpUrl,
     })
     dialogVisible.value = false
     await load()
@@ -178,7 +174,10 @@ function editJump(row: PortalEntry) {
 async function saveJump() {
   jumpSaving.value = true
   try {
-    const url = buildJumpUrl(jumpForm.value.mode, jumpForm.value.custom, jumpRow.value!.targetSlug)
+    const custom = jumpForm.value.custom.trim()
+    const url = custom
+      ? buildJumpUrl('custom', custom, jumpRow.value!.targetSlug)
+      : buildJumpUrl(jumpForm.value.mode, '', jumpRow.value!.targetSlug)
     await updatePortalEntry(jumpRow.value!.id, { jumpUrl: url })
     ElMessage.success('已保存')
     jumpDialogVisible.value = false
@@ -311,16 +310,16 @@ onMounted(load)
               :value="o.value"
             />
           </el-select>
+          <div class="hint">默认「随机轮换」= 每次访问在陕西/渭南之间随机</div>
+        </el-form-item>
+        <el-form-item label="自定义目标链接（可选，填了优先）">
           <el-input
-            v-if="form.jumpMode === 'custom'"
             v-model="form.jumpCustom"
             type="textarea"
             :rows="3"
             placeholder="填写最终要跳到的地址，例如 https://example.com/page"
-            style="margin-top: 8px"
           />
-          <div v-if="form.jumpMode === 'custom'" class="hint">这里填的是「最终跳转目标」，不经过 gov.cn</div>
-          <div v-else class="hint">默认「随机轮换」= 每次访问在陕西/渭南之间随机</div>
+          <div class="hint">填了这里就直接 302 到你填的地址，不再经过 gov.cn；留空则用上面的入口链接</div>
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.note" maxlength="200" placeholder="仅团队内部可见" />
@@ -349,7 +348,7 @@ onMounted(load)
             />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="jumpForm.mode === 'custom'" label="目标跳转链接（每行一个）">
+        <el-form-item label="自定义目标链接（可选，填了优先）">
           <el-input
             v-model="jumpForm.custom"
             type="textarea"
@@ -357,7 +356,7 @@ onMounted(load)
             placeholder="填写最终要跳到的地址，例如 https://example.com/page"
           />
         </el-form-item>
-        <div class="hint">「入口链接」选 gov.cn 项 = 走政府域名；选「自定义目标链接」= 直接跳你填的地址</div>
+        <div class="hint">填了「自定义目标链接」就直接跳它；留空则走上面选的入口链接</div>
       </el-form>
       <template #footer>
         <el-button @click="jumpDialogVisible = false">取消</el-button>
