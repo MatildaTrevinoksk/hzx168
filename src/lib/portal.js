@@ -232,6 +232,17 @@ async function updateEntry(teamId, id, patch) {
   return { row: publicEntry(rows[0]) };
 }
 
+async function deleteEntries(teamId, ids) {
+  if (!Array.isArray(ids) || !ids.length) return 0;
+  const clean = ids.map((x) => Number(x)).filter((x) => Number.isInteger(x));
+  if (!clean.length) return 0;
+  const { rowCount } = await pool.query(
+    `DELETE FROM portal_entries WHERE team_id = $1 AND id = ANY($2::int[])`,
+    [teamId, clean]
+  );
+  return rowCount;
+}
+
 async function deleteEntry(teamId, id) {
   const { rows } = await pool.query(
     `DELETE FROM portal_entries WHERE id = $1 AND team_id = $2 RETURNING id`,
@@ -270,5 +281,6 @@ module.exports = {
   createEntry,
   updateEntry,
   deleteEntry,
+  deleteEntries,
   resolveEntry,
 };

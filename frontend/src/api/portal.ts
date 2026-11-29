@@ -76,6 +76,11 @@ export async function updatePortalEntry(
   return unwrap(data)
 }
 
+export async function deletePortalEntries(ids: number[]): Promise<{ deleted: number }> {
+  const { data } = await http.delete('/team/portal/entries', { data: { ids } })
+  return unwrap(data)
+}
+
 export async function deletePortalEntry(id: number): Promise<void> {
   await http.delete(`/team/portal/entries/${id}`)
 }

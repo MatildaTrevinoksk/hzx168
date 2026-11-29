@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   createPortalEntry,
   deletePortalEntry,
+  deletePortalEntries,
   fetchPortalEntries,
   fetchPortalOverview,
   updatePortalEntry,
@@ -49,6 +50,34 @@ function templateOf(key: string, destEncoded: string): string {
 }
 
 /** 复制入口链接（多行时全部复制） */
+const selectedIds = ref<number[]>([])
+
+function onSelectionChange(rows: PortalEntry[]) {
+  selectedIds.value = rows.map((r) => r.id)
+}
+
+async function removeSelected() {
+  const ids = [...selectedIds.value]
+  if (!ids.length) return
+  try {
+    await ElMessageBox.confirm(`确定删除选中的 ${ids.length} 条入口？删除后无法恢复。`, '批量删除', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  try {
+    const r = await deletePortalEntries(ids)
+    ElMessage.success(`已删除 ${r?.deleted ?? ids.length} 条`)
+    selectedIds.value = []
+    await load()
+  } catch (e: any) {
+    ElMessage.error(e?.message || '批量删除失败')
+  }
+}
+
 function copyJump(row: PortalEntry) {
   const text = displayJump(row)
   if (!text) {
@@ -254,6 +283,14 @@ onMounted(load)
       </div>
       <div class="tools">
         <el-button @click="load">刷新</el-button>
+        <el-button
+          type="danger"
+          plain
+          :disabled="!selectedIds.length"
+          @click="removeSelected"
+        >
+          批量删除{{ selectedIds.length ? `（${selectedIds.length}）` : '' }}
+        </el-button>
         <el-button type="primary" :disabled="!canCreate" @click="openCreate">新建入口</el-button>
       </div>
     </header>
@@ -268,7 +305,8 @@ onMounted(load)
       class="tip"
     />
 
-    <el-table v-loading="loading" :data="rows" empty-text="还没有入口">
+    <el-table v-loading="loading" :data="rows" empty-text="还没有入口" @selection-change="onSelectionChange">
+      <el-table-column type="selection" width="46" />
       <el-table-column label="名称" min-width="160">
         <template #default="{ row }">
           <div class="name">{{ row.title || '(未命名)' }}</div>

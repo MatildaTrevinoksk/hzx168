@@ -5,6 +5,7 @@ const {
   createEntry,
   updateEntry,
   deleteEntry,
+  deleteEntries,
 } = require('../lib/portal');
 const { pool } = require('../db/pool');
 
@@ -86,6 +87,17 @@ router.patch('/portal/entries/:id', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ code: 500, message: '保存失败' });
+  }
+});
+
+router.delete('/portal/entries', async (req, res) => {
+  try {
+    const ids = (req.body && req.body.ids) || [];
+    const n = await deleteEntries(req.teamId, ids);
+    res.json({ code: 0, message: `已删除 ${n} 条`, data: { deleted: n } });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ code: 500, message: '批量删除失败' });
   }
 });
 
