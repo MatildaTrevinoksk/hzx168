@@ -120,7 +120,7 @@ async function load() {
 
 function openCreate() {
   if (!canCreate.value) return
-  form.value = { title: '', targetSlug: targets.value[0]?.slug || '', note: '', jumpMode: 'random', jumpCustom: '' }
+  form.value = { title: '', targetSlug: '', note: '', jumpMode: 'random', jumpCustom: '' }
   dialogVisible.value = true
 }
 
@@ -289,7 +289,7 @@ onMounted(load)
           <el-input v-model="form.title" maxlength="64" placeholder="例如：在线咨询" />
         </el-form-item>
         <el-form-item label="指向客服（可空）">
-          <el-select v-model="form.targetSlug" clearable placeholder="不选则必须自己填跳转链接" style="width: 100%">
+          <el-select v-model="form.targetSlug" clearable placeholder="不选则不关联客服（跳转需用自定义链接）" style="width: 100%">
             <el-option
               v-for="t in targets"
               :key="t.slug"
