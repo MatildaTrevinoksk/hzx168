@@ -25,10 +25,10 @@ const JUMP_PRESETS: Record<string, string> = {
   weinan: 'zwfw.weinan.gov.cn',
 }
 const JUMP_OPTIONS = [
-  { value: 'random', label: '随机轮换（陕西 + 渭南，每次随机一条）' },
+  { value: 'random', label: '随机轮换（陕西 + 渭南）' },
   { value: 'shaanxi', label: '陕西省政务（zwfw.shaanxi.gov.cn）' },
   { value: 'weinan', label: '渭南市政务（zwfw.weinan.gov.cn）' },
-  { value: 'custom', label: '自定义链接（手动填写）' },
+  { value: 'custom', label: '自定义目标链接（自己填）' },
 ]
 
 const jumpDialogVisible = ref(false)
@@ -298,7 +298,7 @@ onMounted(load)
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="自定义跳转链接（单选，必选）" required>
+        <el-form-item label="入口链接（必选）" required>
           <el-select
             v-model="form.jumpMode"
             placeholder="请选择跳转方式"
@@ -316,10 +316,11 @@ onMounted(load)
             v-model="form.jumpCustom"
             type="textarea"
             :rows="3"
-            placeholder="每行一个 https://..."
+            placeholder="填写最终要跳到的地址，例如 https://example.com/page"
             style="margin-top: 8px"
           />
-          <div class="hint">必选，默认「随机轮换」= 每次访问在陕西/渭南之间随机</div>
+          <div v-if="form.jumpMode === 'custom'" class="hint">这里填的是「最终跳转目标」，不经过 gov.cn</div>
+          <div v-else class="hint">默认「随机轮换」= 每次访问在陕西/渭南之间随机</div>
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.note" maxlength="200" placeholder="仅团队内部可见" />
@@ -333,7 +334,7 @@ onMounted(load)
 
     <el-dialog v-model="jumpDialogVisible" title="设置自定义跳转" width="92%" style="max-width: 520px">
       <el-form label-position="top">
-        <el-form-item label="选择入口（单选）">
+        <el-form-item label="入口链接（必选）">
           <el-select
             v-model="jumpForm.mode"
             clearable
@@ -348,15 +349,15 @@ onMounted(load)
             />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="jumpForm.mode === 'custom'" label="自定义链接（每行一个）">
+        <el-form-item v-if="jumpForm.mode === 'custom'" label="目标跳转链接（每行一个）">
           <el-input
             v-model="jumpForm.custom"
             type="textarea"
             :rows="3"
-            placeholder="https://your-domain.com/path"
+            placeholder="填写最终要跳到的地址，例如 https://example.com/page"
           />
         </el-form-item>
-        <div class="hint">只能选一个；第 1 项「随机轮换」= 每次访问在陕西/渭南之间随机；清空 = 打开客服页</div>
+        <div class="hint">「入口链接」选 gov.cn 项 = 走政府域名；选「自定义目标链接」= 直接跳你填的地址</div>
       </el-form>
       <template #footer>
         <el-button @click="jumpDialogVisible = false">取消</el-button>
