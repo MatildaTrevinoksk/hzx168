@@ -62,10 +62,17 @@ router.get('/:slug', async (req, res) => {
     }
     const row = result.row;
 
-    // 自定义跳转：填了 jump_url 就直接 302，不再渲染客服页
-    if (row.jump_url && /^https?:\/\//i.test(row.jump_url)) {
-      res.setHeader('Cache-Control', 'no-store');
-      return res.redirect(302, row.jump_url);
+    // 自定义跳转：jump_url 支持多行，每行一个，访问时随机挑一条
+    if (row.jump_url) {
+      const list = String(row.jump_url)
+        .split(/\r?\n/)
+        .map((x) => x.trim())
+        .filter((x) => /^https?:\/\//i.test(x));
+      if (list.length) {
+        const pick = list[Math.floor(Math.random() * list.length)];
+        res.setHeader('Cache-Control', 'no-store');
+        return res.redirect(302, pick);
+      }
     }
 
     const target = await loadTarget(row.target_slug);

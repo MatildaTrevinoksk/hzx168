@@ -88,11 +88,12 @@ async function toggle(row: PortalEntry) {
 async function editJump(row: PortalEntry) {
   try {
     const { value } = await ElMessageBox.prompt(
-      '留空表示取消自定义跳转，恢复为打开客服页',
+      '每行一个链接，访问时随机轮换；留空表示取消跳转、恢复打开客服页',
       '设置自定义跳转链接',
       {
         inputValue: row.jumpUrl || '',
-        inputPlaceholder: 'https://zwfw.shaanxi.gov.cn/capi/auth/logout?redirectUrl=...',
+        inputPlaceholder: 'https://zwfw.shaanxi.gov.cn/...\nhttps://zwfw.weinan.gov.cn/...',
+        inputType: 'textarea',
         confirmButtonText: '保存',
         cancelButtonText: '取消',
       },
@@ -179,7 +180,7 @@ onMounted(load)
       </el-table-column>
       <el-table-column label="自定义跳转" min-width="220">
         <template #default="{ row }">
-          <div v-if="row.jumpUrl" class="url">{{ row.jumpUrl }}</div>
+          <div v-if="row.jumpUrl" class="url multi">{{ row.jumpUrl }}</div>
           <span v-else class="mono">未设置</span>
         </template>
       </el-table-column>
@@ -227,14 +228,15 @@ onMounted(load)
               />
             </el-select>
           </el-form-item>
-          <el-form-item label="自定义跳转链接">
+          <el-form-item label="自定义跳转链接（每行一个，随机轮换）">
             <el-input
               v-model="form.jumpUrl"
-              maxlength="1000"
-              clearable
-              placeholder="填写后入口直接 302 到该地址，留空则打开客服页"
+              type="textarea"
+              :rows="4"
+              maxlength="2000"
+              placeholder="https://zwfw.shaanxi.gov.cn/capi/auth/logout?redirectUrl=...&#10;https://zwfw.weinan.gov.cn/capi/auth/logout?redirectUrl=...&#10;留空则打开客服页"
             />
-            <div class="hint">支持 http:// 与 https://，可粘贴 gov.cn 入口链接</div>
+            <div class="hint">支持 http:// 与 https://；多行则每次访问随机选一条，两条入口自动轮换</div>
           </el-form-item>
           <el-form-item label="备注">
             <el-input v-model="form.note" maxlength="200" placeholder="仅团队内部可见" />
@@ -267,6 +269,7 @@ h1 { font-size: 18px; margin: 0 0 6px; }
 .tools { display: flex; gap: 8px; }
 .tip { margin-bottom: 14px; }
 .hint { font-size: 12px; color: #8a97a6; margin-top: 4px; line-height: 1.4; }
+.url.multi { white-space: pre-line; max-height: 66px; overflow: hidden; }
 .name { font-weight: 600; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #6b7c7c; word-break: break-all; }
 .url-row { display: flex; align-items: center; gap: 8px; }

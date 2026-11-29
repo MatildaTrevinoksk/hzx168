@@ -157,8 +157,10 @@ async function createEntry(teamId, input) {
 
   // 自定义跳转链接：填了就 302 过去，不填就走客服页
   const jumpUrl = typeof input.jumpUrl === 'string' ? input.jumpUrl.trim().slice(0, 1000) : '';
-  if (jumpUrl && !/^https?:\/\//i.test(jumpUrl)) {
-    return { error: 400, message: '跳转链接必须以 http:// 或 https:// 开头' };
+  const badCreate = jumpUrl.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
+    .find((x) => !/^https?:\/\//i.test(x));
+  if (badCreate) {
+    return { error: 400, message: '每行跳转链接都必须以 http:// 或 https:// 开头' };
   }
 
   for (let i = 0; i < 5; i += 1) {
@@ -200,9 +202,11 @@ async function updateEntry(teamId, id, patch) {
     fields.push(`status = $${params.length}`);
   }
   if (patch.jumpUrl !== undefined) {
-    const j = String(patch.jumpUrl).trim().slice(0, 1000);
-    if (j && !/^https?:\/\//i.test(j)) {
-      return { error: 400, message: '跳转链接必须以 http:// 或 https:// 开头' };
+    const j = String(patch.jumpUrl).trim().slice(0, 2000);
+    const badUpdate = j.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
+      .find((x) => !/^https?:\/\//i.test(x));
+    if (badUpdate) {
+      return { error: 400, message: '每行跳转链接都必须以 http:// 或 https:// 开头' };
     }
     params.push(j);
     fields.push(`jump_url = $${params.length}`);
