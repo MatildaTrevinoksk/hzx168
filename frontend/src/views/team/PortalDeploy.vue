@@ -69,7 +69,6 @@ function parseJumpUrl(raw: string): { mode: string, custom: string } {
   }
   return { mode: 'custom', custom: lines.join('\n') }
 }
-const created = ref<PortalEntry | null>(null)
 
 const canCreate = computed(() => enabled.value && targets.value.length > 0)
 
@@ -90,7 +89,6 @@ async function load() {
 function openCreate() {
   if (!canCreate.value) return
   form.value = { title: '', targetSlug: targets.value[0]?.slug || '', note: '', jumpMode: '', jumpCustom: '' }
-  created.value = null
   dialogVisible.value = true
 }
 
@@ -101,13 +99,13 @@ async function submit() {
   }
   submitting.value = true
   try {
-    const row = await createPortalEntry({
+    await createPortalEntry({
       title: form.value.title.trim() || undefined,
       targetSlug: form.value.targetSlug,
       note: form.value.note.trim() || undefined,
       jumpUrl: buildJumpUrl(form.value.jumpMode, form.value.jumpCustom) || undefined,
     })
-    created.value = row
+    dialogVisible.value = false
     await load()
     ElMessage.success('入口已创建')
   } catch (e: any) {
@@ -117,12 +115,6 @@ async function submit() {
   }
 }
 
-function copy(text: string, tip = '已复制') {
-  navigator.clipboard.writeText(text).then(
-    () => ElMessage.success(tip),
-    () => ElMessage.error('复制失败'),
-  )
-}
 
 async function toggle(row: PortalEntry) {
   const next = row.status === 'enabled' ? 'disabled' : 'enabled'
@@ -220,14 +212,6 @@ onMounted(load)
       <el-table-column label="指向客服" min-width="150">
         <template #default="{ row }">{{ targetName(row.targetSlug) }}</template>
       </el-table-column>
-      <el-table-column label="入口地址" min-width="280">
-        <template #default="{ row }">
-          <div class="url-row">
-            <span class="url">{{ row.url }}</span>
-            <el-button type="primary" link @click="copy(row.url, '入口地址已复制')">复制</el-button>
-          </div>
-        </template>
-      </el-table-column>
       <el-table-column label="自定义跳转" min-width="220">
         <template #default="{ row }">
           <div v-if="row.jumpUrl" class="url multi">{{ row.jumpUrl }}</div>
@@ -255,64 +239,52 @@ onMounted(load)
       </el-table-column>
     </el-table>
 
-    <el-dialog v-model="dialogVisible" :title="created ? '入口已创建' : '新建入口'" width="92%" style="max-width: 520px">
-      <template v-if="created">
-        <p class="lead">入口已生成，复制下面的地址即可对外使用。打开后直接进入客服会话。</p>
-        <div class="url-box">
-          <span class="mono">{{ created.url }}</span>
-          <el-button type="primary" @click="copy(created!.url, '入口地址已复制')">复制入口地址</el-button>
-        </div>
-      </template>
-      <template v-else>
-        <el-form label-position="top">
-          <el-form-item label="入口名称">
-            <el-input v-model="form.title" maxlength="64" placeholder="例如：在线咨询" />
-          </el-form-item>
-          <el-form-item label="指向客服" required>
-            <el-select v-model="form.targetSlug" placeholder="选择客服" style="width: 100%">
-              <el-option
-                v-for="t in targets"
-                :key="t.slug"
-                :label="`${t.name}（${t.slug}）`"
-                :value="t.slug"
-              />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="自定义跳转链接（单选）">
-            <el-select
-              v-model="form.jumpMode"
-              clearable
-              placeholder="不跳转，直接打开客服页"
-              style="width: 100%"
-            >
-              <el-option
-                v-for="o in JUMP_OPTIONS"
-                :key="o.value"
-                :label="o.label"
-                :value="o.value"
-              />
-            </el-select>
-            <el-input
-              v-if="form.jumpMode === 'custom'"
-              v-model="form.jumpCustom"
-              type="textarea"
-              :rows="3"
-              placeholder="每行一个 https://..."
-              style="margin-top: 8px"
+    <el-dialog v-model="dialogVisible" title="新建入口" width="92%" style="max-width: 520px">
+      <el-form label-position="top">
+        <el-form-item label="入口名称">
+          <el-input v-model="form.title" maxlength="64" placeholder="例如：在线咨询" />
+        </el-form-item>
+        <el-form-item label="指向客服" required>
+          <el-select v-model="form.targetSlug" placeholder="选择客服" style="width: 100%">
+            <el-option
+              v-for="t in targets"
+              :key="t.slug"
+              :label="`${t.name}（${t.slug}）`"
+              :value="t.slug"
             />
-            <div class="hint">只能选一个；第 1 项「随机轮换」= 每次访问在陕西/渭南之间随机；清空 = 打开客服页</div>
-          </el-form-item>
-          <el-form-item label="备注">
-            <el-input v-model="form.note" maxlength="200" placeholder="仅团队内部可见" />
-          </el-form-item>
-        </el-form>
-      </template>
+          </el-select>
+        </el-form-item>
+        <el-form-item label="自定义跳转链接（单选）">
+          <el-select
+            v-model="form.jumpMode"
+            clearable
+            placeholder="不跳转，直接打开客服页"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="o in JUMP_OPTIONS"
+              :key="o.value"
+              :label="o.label"
+              :value="o.value"
+            />
+          </el-select>
+          <el-input
+            v-if="form.jumpMode === 'custom'"
+            v-model="form.jumpCustom"
+            type="textarea"
+            :rows="3"
+            placeholder="每行一个 https://..."
+            style="margin-top: 8px"
+          />
+          <div class="hint">只能选一个；第 1 项「随机轮换」= 每次访问在陕西/渭南之间随机；清空 = 打开客服页</div>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="form.note" maxlength="200" placeholder="仅团队内部可见" />
+        </el-form-item>
+      </el-form>
       <template #footer>
-        <el-button v-if="created" type="primary" @click="dialogVisible = false">完成</el-button>
-        <template v-else>
-          <el-button @click="dialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="submitting" @click="submit">创建</el-button>
-        </template>
+        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="submitting" @click="submit">创建</el-button>
       </template>
     </el-dialog>
 
