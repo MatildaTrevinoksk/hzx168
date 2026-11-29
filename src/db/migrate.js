@@ -350,11 +350,14 @@ async function migrate() {
       target_slug VARCHAR(32) NOT NULL,
       status      VARCHAR(16) NOT NULL DEFAULT 'enabled' CHECK (status IN ('enabled', 'disabled')),
       note        VARCHAR(200) NOT NULL DEFAULT '',
+      jump_url    TEXT NOT NULL DEFAULT '',
       created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_portal_entries_team ON portal_entries (team_id, created_at DESC)`);
+  // 入口自定义跳转链接（填了就 302 过去，不填走客服页）
+  await pool.query(`ALTER TABLE portal_entries ADD COLUMN IF NOT EXISTS jump_url TEXT NOT NULL DEFAULT ''`);
 }
 
 module.exports = { migrate, slug };

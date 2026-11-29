@@ -26,6 +26,7 @@ export interface PortalEntry {
   url: string
   status: 'enabled' | 'disabled'
   note: string
+  jumpUrl: string
   createdAt: string
   updatedAt?: string
 }
@@ -61,6 +62,7 @@ export async function createPortalEntry(payload: {
   title?: string
   targetSlug: string
   note?: string
+  jumpUrl?: string
 }): Promise<PortalEntry> {
   const { data } = await http.post('/team/portal/entries', payload)
   return unwrap(data)
@@ -68,7 +70,7 @@ export async function createPortalEntry(payload: {
 
 export async function updatePortalEntry(
   id: number,
-  payload: { title?: string; status?: 'enabled' | 'disabled'; note?: string },
+  payload: { title?: string; status?: 'enabled' | 'disabled'; note?: string; jumpUrl?: string },
 ): Promise<PortalEntry> {
   const { data } = await http.patch(`/team/portal/entries/${id}`, payload)
   return unwrap(data)

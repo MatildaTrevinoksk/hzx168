@@ -61,6 +61,13 @@ router.get('/:slug', async (req, res) => {
       return renderMessagePage(res, result.error, '无法打开', result.message, { embeddable: true });
     }
     const row = result.row;
+
+    // 自定义跳转：填了 jump_url 就直接 302，不再渲染客服页
+    if (row.jump_url && /^https?:\/\//i.test(row.jump_url)) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.redirect(302, row.jump_url);
+    }
+
     const target = await loadTarget(row.target_slug);
     if (!target) {
       return renderMessagePage(res, 404, '无法打开', '客服不存在或已停用', { embeddable: true });

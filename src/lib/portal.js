@@ -45,6 +45,7 @@ function publicEntry(row) {
     url: entryUrl(row.slug),
     status: row.status,
     note: row.note || '',
+    jumpUrl: row.jump_url || '',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -154,14 +155,20 @@ async function createEntry(teamId, input) {
 
   const note = typeof input.note === 'string' ? input.note.trim().slice(0, 200) : '';
 
+  // 自定义跳转链接：填了就 302 过去，不填就走客服页
+  const jumpUrl = typeof input.jumpUrl === 'string' ? input.jumpUrl.trim().slice(0, 1000) : '';
+  if (jumpUrl && !/^https?:\/\//i.test(jumpUrl)) {
+    return { error: 400, message: '跳转链接必须以 http:// 或 https:// 开头' };
+  }
+
   for (let i = 0; i < 5; i += 1) {
     const slug = genSlug();
     try {
       const { rows } = await pool.query(
-        `INSERT INTO portal_entries (team_id, title, slug, target_slug, status, note)
-         VALUES ($1, $2, $3, $4, 'enabled', $5)
+        `INSERT INTO portal_entries (team_id, title, slug, target_slug, status, note, jump_url)
+         VALUES ($1, $2, $3, $4, 'enabled', $5, $6)
          RETURNING *`,
-        [teamId, title || targetSlug, slug, targetSlug, note]
+        [teamId, title || targetSlug, slug, targetSlug, note, jumpUrl]
       );
       return { row: publicEntry(rows[0]) };
     } catch (err) {
@@ -191,6 +198,14 @@ async function updateEntry(teamId, id, patch) {
     if (!STATUSES.includes(patch.status)) return { error: 400, message: '状态不正确' };
     params.push(patch.status);
     fields.push(`status = $${params.length}`);
+  }
+  if (patch.jumpUrl !== undefined) {
+    const j = String(patch.jumpUrl).trim().slice(0, 1000);
+    if (j && !/^https?:\/\//i.test(j)) {
+      return { error: 400, message: '跳转链接必须以 http:// 或 https:// 开头' };
+    }
+    params.push(j);
+    fields.push(`jump_url = $${params.length}`);
   }
   if (patch.note !== undefined) {
     params.push(String(patch.note).slice(0, 200));

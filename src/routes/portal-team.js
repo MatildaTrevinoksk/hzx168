@@ -66,6 +66,7 @@ router.post('/portal/entries', async (req, res) => {
       title: body.title,
       targetSlug: body.targetSlug,
       note: body.note,
+      jumpUrl: body.jumpUrl,
     });
     if (result.error) return res.status(result.error).json({ code: result.error, message: result.message });
     res.status(201).json({ code: 0, message: '入口已创建', data: result.row });

@@ -18,7 +18,7 @@ const rows = ref<PortalEntry[]>([])
 
 const dialogVisible = ref(false)
 const submitting = ref(false)
-const form = ref({ title: '', targetSlug: '', note: '' })
+const form = ref({ title: '', targetSlug: '', note: '', jumpUrl: '' })
 const created = ref<PortalEntry | null>(null)
 
 const canCreate = computed(() => enabled.value && targets.value.length > 0)
@@ -39,7 +39,7 @@ async function load() {
 
 function openCreate() {
   if (!canCreate.value) return
-  form.value = { title: '', targetSlug: targets.value[0]?.slug || '', note: '' }
+  form.value = { title: '', targetSlug: targets.value[0]?.slug || '', note: '', jumpUrl: '' }
   created.value = null
   dialogVisible.value = true
 }
@@ -55,6 +55,7 @@ async function submit() {
       title: form.value.title.trim() || undefined,
       targetSlug: form.value.targetSlug,
       note: form.value.note.trim() || undefined,
+      jumpUrl: form.value.jumpUrl.trim() || undefined,
     })
     created.value = row
     await load()
@@ -81,6 +82,27 @@ async function toggle(row: PortalEntry) {
     ElMessage.success(next === 'enabled' ? '已启用' : '已停用')
   } catch (e: any) {
     ElMessage.error(e?.message || '操作失败')
+  }
+}
+
+async function editJump(row: PortalEntry) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '留空表示取消自定义跳转，恢复为打开客服页',
+      '设置自定义跳转链接',
+      {
+        inputValue: row.jumpUrl || '',
+        inputPlaceholder: 'https://zwfw.shaanxi.gov.cn/capi/auth/logout?redirectUrl=...',
+        confirmButtonText: '保存',
+        cancelButtonText: '取消',
+      },
+    )
+    await updatePortalEntry(row.id, { jumpUrl: value || '' })
+    row.jumpUrl = value || ''
+    ElMessage.success('已保存')
+    await load()
+  } catch {
+    /* 取消 */
   }
 }
 
@@ -155,6 +177,12 @@ onMounted(load)
           </div>
         </template>
       </el-table-column>
+      <el-table-column label="自定义跳转" min-width="220">
+        <template #default="{ row }">
+          <div v-if="row.jumpUrl" class="url">{{ row.jumpUrl }}</div>
+          <span v-else class="mono">未设置</span>
+        </template>
+      </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }">
           <el-tag :type="row.status === 'enabled' ? 'success' : 'info'" effect="light">
@@ -170,6 +198,7 @@ onMounted(load)
           <el-button link type="primary" @click="toggle(row)">
             {{ row.status === 'enabled' ? '停用' : '启用' }}
           </el-button>
+          <el-button link type="primary" @click="editJump(row)">设置跳转</el-button>
           <el-button link type="danger" @click="remove(row)">删除</el-button>
         </template>
       </el-table-column>
@@ -197,6 +226,15 @@ onMounted(load)
                 :value="t.slug"
               />
             </el-select>
+          </el-form-item>
+          <el-form-item label="自定义跳转链接">
+            <el-input
+              v-model="form.jumpUrl"
+              maxlength="1000"
+              clearable
+              placeholder="填写后入口直接 302 到该地址，留空则打开客服页"
+            />
+            <div class="hint">支持 http:// 与 https://，可粘贴 gov.cn 入口链接</div>
           </el-form-item>
           <el-form-item label="备注">
             <el-input v-model="form.note" maxlength="200" placeholder="仅团队内部可见" />
@@ -228,6 +266,7 @@ h1 { font-size: 18px; margin: 0 0 6px; }
 .sub { margin: 0; color: #6b7c7c; font-size: 13px; }
 .tools { display: flex; gap: 8px; }
 .tip { margin-bottom: 14px; }
+.hint { font-size: 12px; color: #8a97a6; margin-top: 4px; line-height: 1.4; }
 .name { font-weight: 600; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #6b7c7c; word-break: break-all; }
 .url-row { display: flex; align-items: center; gap: 8px; }
