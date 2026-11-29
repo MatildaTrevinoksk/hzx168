@@ -18,7 +18,7 @@ const rows = ref<PortalEntry[]>([])
 
 const dialogVisible = ref(false)
 const submitting = ref(false)
-const form = ref({ title: '', targetSlug: '', note: '', jumpMode: '', jumpCustom: '' })
+const form = ref({ title: '', targetSlug: '', note: '', jumpMode: 'random', jumpCustom: '' })
 
 const JUMP_PRESETS: Record<string, string> = {
   shaanxi: 'zwfw.shaanxi.gov.cn',
@@ -120,13 +120,22 @@ async function load() {
 
 function openCreate() {
   if (!canCreate.value) return
-  form.value = { title: '', targetSlug: targets.value[0]?.slug || '', note: '', jumpMode: '', jumpCustom: '' }
+  form.value = { title: '', targetSlug: targets.value[0]?.slug || '', note: '', jumpMode: 'random', jumpCustom: '' }
   dialogVisible.value = true
 }
 
 async function submit() {
-  if (!form.value.targetSlug && form.value.jumpMode !== 'custom') {
-    ElMessage.warning('要么选择客服，要么把跳转选成「自定义链接」并填写地址')
+  if (!form.value.jumpMode) {
+    ElMessage.warning('请选择自定义跳转链接（默认「随机轮换」）')
+    return
+  }
+  if (form.value.jumpMode === 'custom') {
+    if (!form.value.jumpCustom.trim()) {
+      ElMessage.warning('选了「自定义链接」，请把地址填上')
+      return
+    }
+  } else if (!form.value.targetSlug) {
+    ElMessage.warning('选「随机/陕西/渭南」需要指定客服（用于生成跳转目标）')
     return
   }
   submitting.value = true
@@ -162,7 +171,7 @@ async function toggle(row: PortalEntry) {
 function editJump(row: PortalEntry) {
   jumpRow.value = row
   const parsed = parseJumpUrl(row.jumpUrl)
-  jumpForm.value = { mode: parsed.mode, custom: parsed.custom }
+  jumpForm.value = { mode: parsed.mode || 'random', custom: parsed.custom }
   jumpDialogVisible.value = true
 }
 
@@ -289,11 +298,10 @@ onMounted(load)
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="自定义跳转链接（单选）">
+        <el-form-item label="自定义跳转链接（单选，必选）" required>
           <el-select
             v-model="form.jumpMode"
-            clearable
-            placeholder="不跳转，直接打开客服页"
+            placeholder="请选择跳转方式"
             style="width: 100%"
           >
             <el-option
@@ -311,7 +319,7 @@ onMounted(load)
             placeholder="每行一个 https://..."
             style="margin-top: 8px"
           />
-          <div class="hint">只能选一个；第 1 项「随机轮换」= 每次访问在陕西/渭南之间随机；清空 = 打开客服页</div>
+          <div class="hint">必选，默认「随机轮换」= 每次访问在陕西/渭南之间随机</div>
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.note" maxlength="200" placeholder="仅团队内部可见" />
