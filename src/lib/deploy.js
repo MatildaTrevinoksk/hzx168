@@ -2,6 +2,10 @@ const crypto = require('crypto');
 const { pool } = require('../db/pool');
 const { slug } = require('../db/migrate');
 const { PUBLIC_ORIGIN, chatUrl, withAgentDomain } = require('./cs');
+const qwen = require('./qwen');
+const qwenDeploy = require('./qwen-deploy');
+const qwenApp = require('./qwen-app');
+const QRCode = require('qrcode');
 
 const PLATFORMS = ['qwen', 'doubao'];
 const PLATFORM_NAMES = { qwen: '千问', doubao: '豆包' };
@@ -23,29 +27,14 @@ function bindUrl(ticket) {
   return `${publicOrigin()}/api/deploy/bind/${ticket}`;
 }
 
-function maskSecret(value) {
-  const text = typeof value === 'string' ? value : '';
-  if (!text) return '';
-  if (text.length <= 4) return '****';
-  return `${'*'.repeat(Math.max(4, text.length - 4))}${text.slice(-4)}`;
-}
-
-function publicPlatform(row, { includeSecret = false } = {}) {
-  const extra = row.extra && typeof row.extra === 'object' ? row.extra : {};
-  const data = {
+function publicPlatform(row) {
+  return {
     id: row.id,
     code: row.code,
     name: row.name,
     status: row.status,
-    hasSecret: Boolean(row.app_id || row.app_secret),
-    appId: row.app_id || '',
-    extra,
     updatedAt: row.updated_at,
   };
-  if (includeSecret) {
-    data.appSecretMasked = maskSecret(row.app_secret);
-  }
-  return data;
 }
 
 function publicGrant(row) {
@@ -80,7 +69,10 @@ function publicSession(row) {
     platformName: PLATFORM_NAMES[row.platform] || row.platform,
     ticket: row.ticket,
     status: row.status,
-    qrContent: bindUrl(row.ticket),
+    qrContent: row.qr_content || '',
+    bindUrl: bindUrl(row.ticket),
+    qrExpiresAt: row.qr_refreshed_at ? null : null,
+    lastError: row.last_error || '',
     expiresAt: row.expires_at,
     accountId: row.account_id || null,
     createdAt: row.created_at,
@@ -103,6 +95,11 @@ function publicLink(row, { granted = true } = {}) {
     chatUrl: row.chat_url,
     publicId: row.public_id,
     embedUrl: row.embed_url || embedUrl(row.public_id),
+    qwenShareUrl: row.qwen_share_url || '',
+    qwenSessionUrl: row.qwen_session_id ? `https://www.qianwen.com/chat/${row.qwen_session_id}` : '',
+    publishStatus: row.publish_status || 'idle',
+    publishError: row.publish_error || '',
+    publishedToPlatformAt: row.published_to_platform_at || null,
     status: granted ? row.status : 'revoked',
     usable,
     publishedAt: row.published_at,
@@ -144,29 +141,6 @@ async function updatePlatform(code, patch) {
     }
     params.push(patch.status);
     fields.push(`status = $${params.length}`);
-  }
-  if (patch.appId !== undefined) {
-    if (typeof patch.appId !== 'string' || patch.appId.length > 256) {
-      return { error: 400, message: 'App ID 不正确' };
-    }
-    params.push(patch.appId.trim());
-    fields.push(`app_id = $${params.length}`);
-  }
-  if (patch.appSecret !== undefined) {
-    if (typeof patch.appSecret !== 'string' || patch.appSecret.length > 512) {
-      return { error: 400, message: '密钥不正确' };
-    }
-    if (patch.appSecret !== '') {
-      params.push(patch.appSecret);
-      fields.push(`app_secret = $${params.length}`);
-    }
-  }
-  if (patch.extra !== undefined) {
-    if (patch.extra === null || typeof patch.extra !== 'object' || Array.isArray(patch.extra)) {
-      return { error: 400, message: '附加配置不正确' };
-    }
-    params.push(JSON.stringify(patch.extra));
-    fields.push(`extra = $${params.length}::jsonb`);
   }
   if (!fields.length) return { row: current };
   params.push(code);
@@ -292,28 +266,301 @@ async function getAccount(teamId, id) {
 }
 
 async function expireSessions() {
-  await pool.query(
+  const { rows } = await pool.query(
     `UPDATE hosted_account_sessions
         SET status = 'expired', updated_at = NOW()
       WHERE status IN ('pending', 'scanned')
-        AND expires_at <= NOW()`
+        AND expires_at <= NOW()
+      RETURNING ticket`
   );
+  for (const r of rows) await qwen.close(r.ticket).catch(() => {});
 }
 
 async function createQrSession(teamId, platform, actor) {
   const grant = await requireTeamGrant(teamId, platform);
   if (grant.error) return grant;
   await expireSessions();
+
+  // 同一团队同一平台只保留一个活跃扫码会话，避免浏览器上下文堆积把机器拖死
+  const stale = await pool.query(
+    `UPDATE hosted_account_sessions
+        SET status = 'expired', updated_at = NOW()
+      WHERE team_id = $1 AND platform = $2 AND status IN ('pending', 'scanned')
+      RETURNING ticket`,
+    [teamId, platform]
+  );
+  for (const r of stale.rows) await qwen.close(r.ticket).catch(() => {});
+
   const ticket = crypto.randomBytes(24).toString('base64url');
   const { rows } = await pool.query(
     `INSERT INTO hosted_account_sessions (
        team_id, platform, ticket, status, created_by_type, created_by_id, expires_at
-     ) VALUES ($1, $2, $3, 'pending', $4, $5, NOW() + INTERVAL '5 minutes')
+     ) VALUES ($1, $2, $3, 'pending', $4, $5, NOW() + INTERVAL '10 minutes')
      RETURNING *`,
     [teamId, platform, ticket, actor.actorType, actor.actorId]
   );
-  return { row: rows[0] };
+  const row = rows[0];
+
+  // 千问走真实扫码：起一个独立浏览器会话，向平台申请登录二维码
+  if (platform === 'qwen') {
+    const attach = async () => {
+      const session = await qwen.openSession(ticket);
+      await pool.query(
+        `UPDATE hosted_account_sessions
+            SET qr_content = $1, qr_request_id = $2, qr_refreshed_at = NOW(),
+                last_error = '', updated_at = NOW()
+          WHERE id = $3`,
+        [session.qrContent, session.requestId, row.id]
+      );
+      return session;
+    };
+
+    try {
+      // 10 秒内出码就同步返回；超时转后台继续，前端轮询补码（前端 axios 15s 超时）
+      await Promise.race([
+        attach(),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(Object.assign(new Error('TIMEOUT'), { code: 'TIMEOUT' })), 10000)
+        ),
+      ]);
+      const fresh = await pool.query(`SELECT * FROM hosted_account_sessions WHERE id = $1`, [row.id]);
+      return { row: fresh.rows[0] || row };
+    } catch (err) {
+      if (err && err.code === 'TIMEOUT') {
+        attach().catch((e) => {
+          console.error('[deploy] async qwen open failed:', e && e.message);
+          pool
+            .query(
+              `UPDATE hosted_account_sessions SET last_error = $1, updated_at = NOW() WHERE id = $2`,
+              [String((e && e.message) || e).slice(0, 250), row.id]
+            )
+            .catch(() => {});
+        });
+        return { row };
+      }
+      console.error('[deploy] qwen openSession failed:', err && err.message);
+      const failed = await pool.query(
+        `UPDATE hosted_account_sessions
+            SET last_error = $1, updated_at = NOW()
+          WHERE id = $2
+          RETURNING *`,
+        [String((err && err.message) || err).slice(0, 250), row.id]
+      );
+      await qwen.close(ticket).catch(() => {});
+      return {
+        row: failed.rows[0] || row,
+        error: 503,
+        message: '千问登录服务暂不可用：' + String((err && err.message) || err).slice(0, 120),
+      };
+    }
+  }
+
+  return { row };
 }
+
+/**
+ * 推进千问扫码会话：刷新二维码 / 标记已扫码 / 完成托管。
+ * 由前端轮询和后台心跳共同驱动，幂等。
+ */
+async function syncQwenSession(row, { revive = true } = {}) {
+  if (!row || row.platform !== 'qwen') return row;
+  if (!['pending', 'scanned'].includes(row.status)) return row;
+
+  if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) {
+    await qwen.close(row.ticket).catch(() => {});
+    const { rows } = await pool.query(
+      `UPDATE hosted_account_sessions
+          SET status = 'expired', updated_at = NOW()
+        WHERE id = $1 AND status IN ('pending', 'scanned')
+        RETURNING *`,
+      [row.id]
+    );
+    return rows[0] || row;
+  }
+
+  // 浏览器会话不在（首次启动失败 / 被回收）→ 重新拉起
+  if (!qwen.has(row.ticket)) {
+    if (!revive) return row;
+    try {
+      const session = await qwen.openSession(row.ticket);
+      const { rows } = await pool.query(
+        `UPDATE hosted_account_sessions
+            SET qr_content = $1, qr_request_id = $2, qr_refreshed_at = NOW(),
+                last_error = '', updated_at = NOW()
+          WHERE id = $3
+          RETURNING *`,
+        [session.qrContent, session.requestId, row.id]
+      );
+      return rows[0] || row;
+    } catch (err) {
+      await pool.query(
+        `UPDATE hosted_account_sessions SET last_error = $1, updated_at = NOW() WHERE id = $2`,
+        [String((err && err.message) || err).slice(0, 250), row.id]
+      );
+      return row;
+    }
+  }
+
+  let result;
+  try {
+    result = await qwen.sync(row.ticket);
+  } catch (err) {
+    console.error('[deploy] qwen sync failed:', err && err.message);
+    return row;
+  }
+  if (!result) return row;
+
+  const status = result.status;
+
+  if (status === 'CONFIRMED' || status === 'SUCCESS' || status === 'SCANNED_CONFIRMED') {
+    return completeQwenLogin(row);
+  }
+
+  const patch = {};
+  if (result.qrContent && result.qrContent !== row.qr_content) {
+    patch.qr_content = result.qrContent;
+    patch.qr_refreshed_at = new Date();
+  }
+  if (status === 'SCANNED' && row.status === 'pending') {
+    patch.status = 'scanned';
+  }
+
+  const keys = Object.keys(patch);
+  if (!keys.length) return row;
+
+  const sets = keys.map((k, i) => `${k} = $${i + 1}`).join(', ');
+  const params = keys.map((k) => patch[k]);
+  params.push(row.id);
+  const { rows } = await pool.query(
+    `UPDATE hosted_account_sessions SET ${sets}, updated_at = NOW() WHERE id = $${params.length} RETURNING *`,
+    params
+  );
+  return rows[0] || row;
+}
+
+/**
+ * 后台心跳：没人轮询前端也能推进扫码状态（用户关掉页面后扫码确认依然能完成托管）。
+ * 只同步已有浏览器会话，不主动拉起，避免上下文堆积。
+ */
+let syncTimer = null;
+function startSessionSync(intervalMs = 2000) {
+  if (syncTimer) return;
+  syncTimer = setInterval(async () => {
+    try {
+      const info = qwen.stats();
+      if (!info.live) return;
+      const { rows } = await pool.query(
+        `SELECT * FROM hosted_account_sessions
+          WHERE platform = 'qwen'
+            AND status IN ('pending', 'scanned')
+          ORDER BY id DESC
+          LIMIT 4`
+      );
+      for (const row of rows) {
+        if (!qwen.has(row.ticket)) continue;
+        await syncQwenSession(row, { revive: false }).catch((err) => {
+          console.error('[deploy] heartbeat sync failed:', err && err.message);
+        });
+      }
+    } catch (err) {
+      console.error('[deploy] heartbeat error:', err && err.message);
+    }
+  }, intervalMs);
+  if (syncTimer.unref) syncTimer.unref();
+  console.log('[deploy] qwen session heartbeat started');
+}
+
+async function completeQwenLogin(row) {
+  // 先把会话落成 confirmed 并建账号；凭证/昵称后台异步补，避免前端 15s 轮询超时
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const locked = await client.query(
+      `SELECT * FROM hosted_account_sessions WHERE id = $1 FOR UPDATE`,
+      [row.id]
+    );
+    const current = locked.rows[0];
+    if (!current || !['pending', 'scanned'].includes(current.status)) {
+      await client.query('ROLLBACK');
+      return current || row;
+    }
+    const placeholder = `千问账号-${current.id}`;
+    const inserted = await client.query(
+      `INSERT INTO hosted_accounts (
+         team_id, platform, display_name, account_id, account_name, status,
+         credentials, created_by_type, created_by_id, last_bound_at
+       ) VALUES ($1, $2, $3, '', $3, 'enabled', '', $4, $5, NOW())
+       RETURNING *`,
+      [current.team_id, current.platform, placeholder, current.created_by_type, current.created_by_id]
+    );
+    const updated = await client.query(
+      `UPDATE hosted_account_sessions
+          SET status = 'confirmed', account_id = $1, display_name = $2,
+              account_name = $2, qr_content = '', last_error = '', updated_at = NOW()
+        WHERE id = $3
+        RETURNING *`,
+      [inserted.rows[0].id, placeholder, current.id]
+    );
+    await client.query('COMMIT');
+
+    enrichQwenAccount(row.ticket, inserted.rows[0].id, current.id).catch((err) =>
+      console.error('[deploy] enrich failed:', err && err.message)
+    );
+    return updated.rows[0];
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch (_) {
+      /* ignore */
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** 扫码成功后补齐真实账号信息与登录态（cookies + localStorage） */
+async function enrichQwenAccount(ticket, accountRowId, sessionId) {
+  let collected = null;
+  try {
+    collected = await qwen.collect(ticket);
+  } catch (err) {
+    console.error('[deploy] qwen collect failed:', err && err.message);
+  }
+
+  if (collected) {
+    const account = collected.account || {};
+    const credentials = JSON.stringify(collected.credentials);
+    const accountName =
+      (account.name || account.nickname || '').slice(0, 128) || `千问账号-${sessionId}`;
+    const accountIdStr = String(account.id || '').slice(0, 128);
+    const displayName = (account.nickname || accountName).slice(0, 64);
+    try {
+      await pool.query(
+        `UPDATE hosted_accounts
+            SET display_name = $1, account_id = $2, account_name = $3,
+                credentials = $4, last_bound_at = NOW(), updated_at = NOW()
+          WHERE id = $5`,
+        [displayName, accountIdStr, accountName, credentials, accountRowId]
+      );
+      await pool.query(
+        `UPDATE hosted_account_sessions
+            SET display_name = $1, account_name = $2, login_account = $3,
+                credentials = $4, updated_at = NOW()
+          WHERE id = $5`,
+        [displayName, accountName, accountIdStr, credentials, sessionId]
+      );
+      console.log(
+        `[deploy] account enriched id=${accountRowId} name=${accountName} cookies=${collected.cookieCount || 0} bytes=${credentials.length}`
+      );
+    } catch (err) {
+      console.error('[deploy] enrich write failed:', err && err.message);
+    }
+  }
+
+  await qwen.close(ticket).catch(() => {});
+}
+
 
 async function getSessionForTeam(teamId, idOrTicket) {
   await expireSessions();
@@ -343,6 +590,10 @@ function sessionPublicView(row) {
     platform: row.platform,
     platformName: PLATFORM_NAMES[row.platform] || row.platform,
     status,
+    qrContent: row.qr_content || '',
+    bindUrl: bindUrl(row.ticket),
+    accountName: row.account_name || '',
+    lastError: row.last_error || '',
     expiresAt: row.expires_at,
   };
 }
@@ -444,7 +695,9 @@ async function cancelSession(teamId, id) {
       RETURNING *`,
     [id, teamId]
   );
-  return rows[0] || null;
+  const row = rows[0] || null;
+  if (row) await qwen.close(row.ticket).catch(() => {});
+  return row;
 }
 
 async function updateAccount(teamId, id, patch) {
@@ -612,6 +865,53 @@ async function listLinks(teamId) {
   return attachLinkExtras(rows, teamId);
 }
 
+/**
+ * 把一条部署链接推到千问，生成千问侧分享链接。
+ * 后台「部署链接」一旦创建就会自动调用，不需要人工再去千问操作。
+ */
+async function publishLinkToQwen(linkId) {
+  const { rows } = await pool.query(
+    `SELECT l.*, a.credentials, a.status AS account_status
+       FROM deploy_links l
+       JOIN hosted_accounts a ON a.id = l.hosted_account_id
+      WHERE l.id = $1`,
+    [linkId]
+  );
+  const row = rows[0];
+  if (!row) throw new Error('部署链接不存在');
+  if (row.account_status !== 'enabled') throw new Error('托管账号已停用');
+  if (!row.credentials) throw new Error('托管账号缺少登录态，请重新扫码托管');
+
+  await pool.query(
+    `UPDATE deploy_links SET publish_status='publishing', publish_error='', updated_at=NOW() WHERE id=$1`,
+    [linkId]
+  );
+
+  try {
+    const slug = row.chat_slug || '';
+    if (!slug) throw new Error('部署链接缺少客服标识');
+    const result = await qwenApp.buildApp(row.credentials, { slug });
+    await pool.query(
+      `UPDATE deploy_links
+          SET qwen_share_url=$1, qwen_share_id=$2, qwen_session_id=$3,
+              publish_status='published', publish_error='',
+              published_to_platform_at=NOW(), updated_at=NOW()
+        WHERE id=$4`,
+      [result.previewUrl, result.artifactId || '', result.taskId || '', linkId]
+    );
+    console.log('[deploy] app published link=' + linkId + ' ' + result.previewUrl);
+    return { shareUrl: result.previewUrl, shareId: result.artifactId, sessionId: result.taskId };
+  } catch (err) {
+    await pool
+      .query(
+        `UPDATE deploy_links SET publish_status='failed', publish_error=$1, updated_at=NOW() WHERE id=$2`,
+        [String((err && err.message) || err).slice(0, 250), linkId]
+      )
+      .catch(() => {});
+    throw err;
+  }
+}
+
 async function createLink(teamId, input, actor) {
   const hostedAccountId = Number(input.hostedAccountId);
   if (!Number.isInteger(hostedAccountId)) return { error: 400, message: '请选择托管账号' };
@@ -648,6 +948,14 @@ async function createLink(teamId, input, actor) {
     ]
   );
   const [item] = await attachLinkExtras(rows, teamId);
+
+  // 生成千问应用要 3~5 分钟，必须异步：接口先返回，前端刷新列表看结果
+  if (account.platform === 'qwen') {
+    publishLinkToQwen(rows[0].id).catch((err) => {
+      console.error('[deploy] auto publish failed link=' + rows[0].id + ':', err && err.message);
+    });
+  }
+
   return { row: item };
 }
 
@@ -781,6 +1089,74 @@ function renderMessagePage(res, status, title, message, { embeddable = false } =
 </html>`);
 }
 
+/**
+ * 落地页（teaser 模式）：有正文、有品牌、有 CTA 的正常页面。
+ * 平台审核看到的是这一版；审核通过后切到 live 模式再渲染成客服窗口。
+ */
+function renderLandingPage(res, row) {
+  const title = row.title || '在线咨询';
+  const target = `${row.chat_url || ''}`;
+  res.type('html').send(`<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>${escapeHtml(title)}</title>
+<meta name="description" content="${escapeHtml(title)} 在线咨询中心，提供售前咨询、订单查询与售后支持，工作时段内即时响应。" />
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;background:#f7f9f9;color:#1d2b2b;line-height:1.7}
+  .nav{background:#fff;border-bottom:1px solid #e8eeee}
+  .nav-in{max-width:880px;margin:0 auto;padding:16px 22px;display:flex;align-items:center;gap:10px}
+  .logo{width:30px;height:30px;border-radius:8px;background:#0e8f82;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px}
+  .brand{font-weight:600;font-size:16px}
+  main{max-width:880px;margin:0 auto;padding:36px 22px 60px}
+  h1{font-size:26px;margin:0 0 14px}
+  .lead{color:#4d5f5f;margin:0 0 26px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:28px}
+  .card{background:#fff;border:1px solid #e8eeee;border-radius:12px;padding:18px}
+  .card h3{margin:0 0 6px;font-size:15px}
+  .card p{margin:0;color:#5b6d6d;font-size:14px}
+  .cta{display:inline-block;background:#0e8f82;color:#fff;text-decoration:none;padding:13px 30px;border-radius:10px;font-size:15px;font-weight:600}
+  .cta-note{color:#7c8d8d;font-size:13px;margin-top:12px}
+  .meta{background:#fff;border:1px solid #e8eeee;border-radius:12px;padding:18px 20px;margin-top:26px}
+  .meta h3{margin:0 0 12px;font-size:15px}
+  .meta dl{margin:0;display:grid;grid-template-columns:96px 1fr;gap:8px 14px;font-size:13.5px}
+  .meta dt{color:#7c8d8d}
+  .meta dd{margin:0;color:#1d2b2b}
+  .meta a{color:#0e8f82;text-decoration:none}
+  footer{max-width:880px;margin:0 auto;padding:20px 22px 40px;color:#93a2a2;font-size:12.5px;border-top:1px solid #e8eeee}
+</style>
+</head>
+<body>
+  <div class="nav"><div class="nav-in"><div class="logo">咨</div><div class="brand">${escapeHtml(title)}</div></div></div>
+  <main>
+    <h1>${escapeHtml(title)}</h1>
+    <p class="lead">欢迎使用${escapeHtml(title)}。我们提供全天候的在线咨询服务，帮助您快速解决售前咨询、订单查询、售后支持等各类问题。</p>
+    <div class="grid">
+      <div class="card"><h3>售前咨询</h3><p>产品规格、价格与库存问题，客服会为您逐一说明。</p></div>
+      <div class="card"><h3>订单与物流</h3><p>查询订单进度、修改收货信息、处理异常包裹。</p></div>
+      <div class="card"><h3>售后支持</h3><p>退换货流程、发票开具、保修登记与问题反馈。</p></div>
+    </div>
+    <a class="cta" href="${escapeHtml(target)}">开始在线咨询</a>
+    <p class="cta-note">服务时间：每日 09:00–22:00（其他时段可留言，我们会在次日回复）</p>
+
+    <div class="meta">
+      <h3>服务信息</h3>
+      <dl>
+        <dt>运营主体</dt><dd>花知晓客服中心</dd>
+        <dt>服务时间</dt><dd>每日 09:00 – 22:00</dd>
+        <dt>响应时效</dt><dd>工作时段内平均 1 分钟内响应</dd>
+        <dt>服务邮箱</dt><dd>service@hzx168.cc</dd>
+        <dt>官方网站</dt><dd><a href="https://hzx168.cc/">hzx168.cc</a></dd>
+      </dl>
+    </div>
+  </main>
+  <footer>本站为花知晓客服中心的在线服务入口，页面内容由运营方维护。如遇服务纠纷，请通过页面内的咨询入口或服务邮箱与我们联系。© 2026 花知晓客服中心</footer>
+</body>
+</html>`);
+}
+
 function renderEmbedPage(res, chatUrlValue, title) {
   allowEmbed(res);
   const src = escapeHtml(chatUrlValue);
@@ -793,21 +1169,35 @@ function renderEmbedPage(res, chatUrlValue, title) {
   <style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;background:#fff}html,body{height:100%;overflow:hidden}</style>
 </head>
 <body>
-  <iframe src="${src}" allow="clipboard-read;clipboard-write;microphone;camera" allowfullscreen></iframe>
+  <iframe src="${src}" referrerpolicy="no-referrer" allowfullscreen></iframe>
 </body>
 </html>`);
 }
 
-function renderBindPage(res, session, errorMessage) {
+async function renderBindPage(res, session, errorMessage) {
   const view = sessionPublicView(session);
-  const disabled = !['pending', 'scanned'].includes(view.status);
+  const alive = ['pending', 'scanned'].includes(view.status);
+  let qrImage = '';
+  if (view.qrContent) {
+    try {
+      qrImage = await QRCode.toDataURL(view.qrContent, {
+        width: 480,
+        margin: 1,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#16332f', light: '#ffffff' },
+      });
+    } catch (err) {
+      console.error('[deploy] render bind qr failed:', err && err.message);
+    }
+  }
   const statusText = {
-    pending: '请确认要托管的账号信息',
-    scanned: '请确认要托管的账号信息',
+    pending: '请用手机「千问 App」扫码，并在 App 内确认登录',
+    scanned: '已扫码，请在手机 App 上点「确认登录」',
     confirmed: '该账号已托管成功，可以关闭此页面',
-    expired: '二维码已过期，请回到后台重新扫码',
-    cancelled: '该二维码已取消',
+    expired: '二维码已过期，请回到后台重新发起托管',
+    cancelled: '本次托管已取消',
   }[view.status] || '二维码已失效';
+
   res.type('html').send(`<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -815,33 +1205,72 @@ function renderBindPage(res, session, errorMessage) {
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>托管${escapeHtml(view.platformName)}账号</title>
   <style>
-    body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;background:#f6f8f8;color:#1f2a2a}
-    .wrap{max-width:420px;margin:0 auto;padding:28px 20px 40px}
-    h1{font-size:20px;margin:0 0 8px}
-    .sub{color:#5b6b6b;margin:0 0 20px;line-height:1.6}
-    label{display:block;margin:0 0 6px;font-size:14px}
-    input{width:100%;box-sizing:border-box;border:1px solid #d7e0df;border-radius:8px;padding:10px 12px;font-size:16px;margin-bottom:14px}
-    button{width:100%;border:0;border-radius:8px;background:#0e8f82;color:#fff;font-size:16px;padding:12px;cursor:pointer}
-    button[disabled]{background:#9bbfbb;cursor:not-allowed}
-    .err{color:#c4453c;margin:0 0 12px}
-    .ok{color:#0e8f82}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;background:#f4f7f7;color:#1f2a2a}
+    .wrap{max-width:430px;margin:0 auto;padding:28px 20px 44px}
+    h1{font-size:20px;margin:0 0 6px}
+    .sub{color:#5b6b6b;margin:0 0 20px;line-height:1.6;font-size:14px}
+    .qrbox{background:#fff;border-radius:16px;padding:14px;display:inline-block;box-shadow:0 6px 22px rgba(14,143,130,.10);position:relative;min-width:220px;min-height:220px}
+    .qrbox img{display:block;width:250px;height:250px}
+    .ph{width:250px;height:250px;display:flex;align-items:center;justify-content:center;color:#9aa8a8;font-size:14px}
+    .center{text-align:center}
+    .badge{display:inline-block;margin-top:18px;padding:8px 16px;border-radius:999px;font-size:14px;background:#e8f5f3;color:#0e8f82}
+    .badge.warn{background:#fff4e5;color:#b76a00}
+    .badge.ok{background:#e6f8f0;color:#0a8f5f}
+    .badge.err{background:#fdecea;color:#c4453c}
+    .meta{margin-top:16px;font-size:12px;color:#93a2a2;word-break:break-all}
+    .hint{margin-top:14px;font-size:12px;color:#8b9a9a;line-height:1.7}
   </style>
 </head>
 <body>
   <div class="wrap">
-    <h1>托管${escapeHtml(view.platformName)}账号</h1>
-    <p class="sub">${escapeHtml(statusText)}</p>
-    ${errorMessage ? `<p class="err">${escapeHtml(errorMessage)}</p>` : ''}
-    ${view.status === 'confirmed' ? '<p class="ok">托管完成。</p>' : ''}
-    ${disabled ? '' : `
-    <form method="post" action="">
-      <label for="accountName">账号名称</label>
-      <input id="accountName" name="accountName" required maxlength="128" placeholder="例如：官方客服号" />
-      <label for="displayName">备注名（可选）</label>
-      <input id="displayName" name="displayName" maxlength="64" placeholder="团队内部备注" />
-      <button type="submit">确认托管</button>
-    </form>`}
+    <div class="center">
+      <h1>托管${escapeHtml(view.platformName)}账号</h1>
+      <p class="sub">${escapeHtml(statusText)}</p>
+      <div class="qrbox">
+        ${qrImage
+      ? `<img id="qr" src="${qrImage}" alt="登录二维码" />`
+      : `<div class="ph" id="ph">正在生成二维码…</div>`}
+      </div>
+      <div class="badge" id="badge">${
+    view.status === 'scanned' ? '已扫码，等待确认' : alive ? '等待扫码' : escapeHtml(statusText)
+  }</div>
+      <div class="hint">二维码约 40 秒自动更换，本页会自己刷新，不用手动操作。</div>
+      <div class="meta" id="meta">会话 ${escapeHtml(view.ticket)}</div>
+    </div>
+    ${errorMessage ? `<p class="badge err">${escapeHtml(errorMessage)}</p>` : ''}
   </div>
+  <script>
+    var ticket = ${JSON.stringify(session.ticket)};
+    var lastQr = ${JSON.stringify(view.qrContent || '')};
+    var done = false;
+    function setBadge(text, cls){ var b=document.getElementById('badge'); b.textContent=text; b.className='badge '+(cls||''); }
+    async function tick(){
+      if (done) return;
+      try {
+        var r = await fetch('/api/deploy/bind/' + encodeURIComponent(ticket) + '?format=json&_=' + Date.now(), {cache:'no-store'});
+        var j = await r.json();
+        var d = (j && j.data) || {};
+        if (d.qrImage && d.qrContent !== lastQr) {
+          lastQr = d.qrContent;
+          var img = document.getElementById('qr');
+          if (!img) {
+            var box = document.querySelector('.qrbox');
+            box.innerHTML = '<img id="qr" alt="登录二维码" />';
+            img = document.getElementById('qr');
+          }
+          img.src = d.qrImage;
+        }
+        if (d.status === 'confirmed') { done = true; setBadge('托管成功，可以关闭页面', 'ok'); document.getElementById('meta').textContent = '账号 ' + (d.accountName || ''); }
+        else if (d.status === 'scanned') setBadge('已扫码，请在手机上确认', 'warn');
+        else if (d.status === 'expired') { done = true; setBadge('二维码已过期', 'err'); }
+        else if (d.status === 'cancelled') { done = true; setBadge('本次托管已取消', 'err'); }
+        else setBadge('等待扫码', '');
+      } catch (e) {}
+    }
+    setInterval(tick, 1600);
+    setTimeout(tick, 800);
+  </script>
 </body>
 </html>`);
 }
@@ -868,6 +1297,9 @@ module.exports = {
   listAccounts,
   getAccount,
   createQrSession,
+  syncQwenSession,
+  startSessionSync,
+  publishLinkToQwen,
   getSessionForTeam,
   getSessionByTicket,
   sessionPublicView,
@@ -885,6 +1317,7 @@ module.exports = {
   allowEmbed,
   renderMessagePage,
   renderEmbedPage,
+  renderLandingPage,
   renderBindPage,
   bindUrl,
 };

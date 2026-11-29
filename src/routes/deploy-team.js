@@ -7,6 +7,7 @@ const {
   listAccounts,
   getAccount,
   createQrSession,
+  syncQwenSession,
   getSessionForTeam,
   cancelSession,
   updateAccount,
@@ -71,8 +72,9 @@ router.post('/hosted-accounts/qr-sessions', async (req, res) => {
 
 router.get('/hosted-accounts/qr-sessions/:id', async (req, res) => {
   try {
-    const row = await getSessionForTeam(req.teamId, req.params.id);
-    if (!row) return res.status(404).json({ code: 404, message: '扫码会话不存在' });
+    const found = await getSessionForTeam(req.teamId, req.params.id);
+    if (!found) return res.status(404).json({ code: 404, message: '扫码会话不存在' });
+    const row = (await syncQwenSession(found)) || found;
     const data = publicSession(row);
     if (row.account_id) {
       const account = await getAccount(req.teamId, row.account_id);

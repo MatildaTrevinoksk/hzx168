@@ -55,7 +55,11 @@ function publicUser(row) {
 
 function getBearer(req) {
   const header = req.headers.authorization || '';
-  return header.startsWith('Bearer ') ? header.slice(7) : '';
+  if (header.startsWith('Bearer ')) return header.slice(7);
+  // 兼容第三方嵌入页面把 "Bearer " 脱敏成 "***" 前缀的情况
+  const masked = header.replace(/^[*xX\s]+/, '').trim();
+  if (masked && masked.split('.').length === 3) return masked;
+  return header.trim();
 }
 
 async function required(req, res, next) {

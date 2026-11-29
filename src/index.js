@@ -9,6 +9,8 @@ const teamRoutes = require('./routes/team');
 const agentRoutes = require('./routes/agent');
 const csRoutes = require('./routes/cs');
 const deployPublicRoutes = require('./routes/deploy-public');
+const deployLib = require('./lib/deploy');
+const qwen = require('./lib/qwen');
 const { migrate } = require('./db/migrate');
 const { initGeo } = require('./lib/geo');
 const { attachWs } = require('./ws');
@@ -44,11 +46,26 @@ const port = Number(process.env.PORT || 3000);
 async function start() {
   await migrate();
   await initGeo();
+  deployLib.startSessionSync();
+  qwen.warmup();
   const server = http.createServer(app);
   attachWs(server);
   server.listen(port, '127.0.0.1', () => {
     console.log(`huazhixiao api listening on 127.0.0.1:${port}`);
   });
+
+  const shutdown = async (signal) => {
+    console.log(`received ${signal}, shutting down`);
+    setTimeout(() => process.exit(0), 1500).unref();
+    try {
+      await qwen.closeAll();
+    } catch (_) {
+      /* ignore */
+    }
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 start().catch((err) => {
