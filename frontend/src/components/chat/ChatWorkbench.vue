@@ -42,6 +42,7 @@ const mobileThread = ref(false)
 const detailsOpen = ref(false)
 const scroller = ref<HTMLElement>()
 const pinToBottom = ref(true)
+const conversationListRef = ref<{ getScroller: () => HTMLElement | null } | null>(null)
 let searchTimer: number | null = null
 
 const hasMore = computed(() => conversations.value.length < total.value)
@@ -95,13 +96,44 @@ const headerAgent = computed(() => {
   return detail.value.agentName || detail.value.agentUsername || '二级客服'
 })
 
-function mergeConversation(item: Conversation) {
+function captureScrollChain() {
+  const saved: { el: HTMLElement; top: number; left: number }[] = []
+  let el = conversationListRef.value?.getScroller() ?? null
+  while (el) {
+    if (el.scrollTop > 0 || el.scrollLeft > 0) {
+      saved.push({ el, top: el.scrollTop, left: el.scrollLeft })
+    }
+    el = el.parentElement
+  }
+  return saved
+}
+
+function restoreScrollChain(saved: { el: HTMLElement; top: number; left: number }[]) {
+  if (!saved.length) return
+  const apply = () => {
+    for (const item of saved) {
+      if (item.el.scrollTop !== item.top) item.el.scrollTop = item.top
+      if (item.el.scrollLeft !== item.left) item.el.scrollLeft = item.left
+    }
+  }
+  nextTick(() => {
+    apply()
+    requestAnimationFrame(apply)
+  })
+}
+
+function mergeConversation(item: Conversation, options?: { keepPosition?: boolean }) {
   const index = conversations.value.findIndex((row) => row.id === item.id)
   if (index === -1) {
     conversations.value.unshift(item)
     return
   }
   const next = { ...conversations.value[index], ...item }
+  // Opening a session only refreshes the row. New messages still move it to the top.
+  if (options?.keepPosition) {
+    conversations.value[index] = next
+    return
+  }
   conversations.value.splice(index, 1)
   conversations.value.unshift(next)
 }
@@ -232,7 +264,9 @@ async function openConversation(item: Conversation) {
     detail.value = nextDetail
     messages.value = list
     presence.hydrateConversations([nextDetail, item])
-    mergeConversation({ ...item, ...nextDetail, lastMessage: item.lastMessage, unreadCount: 0 })
+    const listScroll = captureScrollChain()
+    mergeConversation({ ...item, ...nextDetail, lastMessage: item.lastMessage, unreadCount: 0 }, { keepPosition: true })
+    restoreScrollChain(listScroll)
     await scrollToBottom()
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '加载会话失败')
@@ -560,12 +594,28 @@ function mergeList(list: Conversation[]) {
     const prev = current.get(item.id)
     current.set(item.id, prev ? { ...prev, ...item } : item)
   }
-  const ordered = incoming.map((item) => current.get(item.id)!).filter(Boolean)
+  const ordered: Conversation[] = []
+  for (const item of incoming) {
+    const row = current.get(item.id)
+    if (row) ordered.push(row)
+  }
+  const incomingIds = new Set(incoming.map((item) => item.id))
   for (const row of conversations.value) {
     if (isStillHidden(row)) continue
-    if (!incoming.some((item) => item.id === row.id)) ordered.push(row)
+    if (!incomingIds.has(row.id)) ordered.push(row)
   }
+  const sameOrder =
+    ordered.length === conversations.value.length &&
+    ordered.every((row, index) => row.id === conversations.value[index]?.id)
+  if (sameOrder) {
+    for (let index = 0; index < ordered.length; index += 1) {
+      if (conversations.value[index] !== ordered[index]) conversations.value[index] = ordered[index]
+    }
+    return
+  }
+  const listScroll = captureScrollChain()
   conversations.value = ordered
+  restoreScrollChain(listScroll)
 }
 
 async function syncLive() {
@@ -617,6 +667,7 @@ const reserveTip = computed(() => {
 <template>
   <div class="workbench" :class="{ 'show-thread': mobileThread }">
     <ConversationList
+      ref="conversationListRef"
       class="col-list"
       v-model:keyword="keyword"
       :loading="listLoading"
@@ -744,6 +795,8 @@ const reserveTip = computed(() => {
 .workbench {
   height: 100%;
   min-height: 0;
+  min-width: 0;
+  width: 100%;
   display: grid;
   grid-template-columns: 300px minmax(0, 1fr) 280px;
   grid-template-rows: minmax(0, 1fr);
@@ -756,6 +809,7 @@ const reserveTip = computed(() => {
 
 .col-list,
 .col-side {
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 import { usePresenceStore } from '@/stores/presence'
 import type { Conversation } from '@/types'
@@ -24,6 +25,34 @@ const emit = defineEmits<{
   loadMore: []
   remove: [item: Conversation]
 }>()
+
+const scroller = ref<HTMLElement | null>(null)
+
+function onItemMouseDown(event: MouseEvent) {
+  if (event.button !== 0) return
+  const saved: { el: HTMLElement; top: number; left: number }[] = []
+  let el: HTMLElement | null = scroller.value
+  while (el) {
+    if (el.scrollTop > 0 || el.scrollLeft > 0) saved.push({ el, top: el.scrollTop, left: el.scrollLeft })
+    el = el.parentElement
+  }
+  if (!saved.length) return
+  const apply = () => {
+    for (const item of saved) {
+      if (item.el.scrollTop !== item.top) item.el.scrollTop = item.top
+      if (item.el.scrollLeft !== item.left) item.el.scrollLeft = item.left
+    }
+  }
+  // Clicking focuses the row and the browser scrolls overflow ancestors back to it.
+  requestAnimationFrame(() => {
+    apply()
+    requestAnimationFrame(apply)
+  })
+}
+
+defineExpose({
+  getScroller: () => scroller.value,
+})
 
 function onContextMenu(event: MouseEvent, item: Conversation) {
   event.preventDefault()
@@ -70,7 +99,7 @@ function visitorOnline(item: Conversation) {
         </template>
       </el-input>
     </div>
-    <div class="items" v-loading="loading" @scroll="onScroll">
+    <div ref="scroller" class="items" v-loading="loading" @scroll="onScroll">
       <el-empty v-if="!loading && !conversations.length" description="暂无会话" :image-size="72" />
       <button
         v-for="item in conversations"
@@ -78,6 +107,7 @@ function visitorOnline(item: Conversation) {
         type="button"
         class="item"
         :class="{ active: item.id === activeId, closed: Boolean(item.closedAt) }"
+        @mousedown="onItemMouseDown"
         @click="emit('select', item)"
         @contextmenu="onContextMenu($event, item)"
       >
@@ -127,13 +157,16 @@ function visitorOnline(item: Conversation) {
 
 .items {
   flex: 1;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   min-height: 0;
 }
 
 .item {
   appearance: none;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   border: 0;
   background: transparent;
   display: flex;
