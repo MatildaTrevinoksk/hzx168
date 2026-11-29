@@ -18,56 +18,56 @@ const rows = ref<PortalEntry[]>([])
 
 const dialogVisible = ref(false)
 const submitting = ref(false)
-const form = ref({ title: '', targetSlug: '', note: '', jumpKeys: [] as string[] })
+const form = ref({ title: '', targetSlug: '', note: '', jumpMode: '', jumpCustom: '' })
 
 const JUMP_PRESETS: Record<string, string> = {
   shaanxi: 'zwfw.shaanxi.gov.cn',
   weinan: 'zwfw.weinan.gov.cn',
 }
-const JUMP_LABELS: Record<string, string> = {
-  shaanxi: '陕西省政务（zwfw.shaanxi.gov.cn）',
-  weinan: '渭南市政务（zwfw.weinan.gov.cn）',
-}
-const JUMP_CUSTOM = 'custom'
+const JUMP_OPTIONS = [
+  { value: 'shaanxi', label: '陕西省政务（zwfw.shaanxi.gov.cn）' },
+  { value: 'weinan', label: '渭南市政务（zwfw.weinan.gov.cn）' },
+  { value: 'random', label: '随机（陕西 + 渭南，每次随机一条）' },
+  { value: 'custom', label: '自定义链接' },
+]
 
 const jumpDialogVisible = ref(false)
 const jumpSaving = ref(false)
 const jumpRow = ref<PortalEntry | null>(null)
-const jumpForm = ref({ keys: [] as string[], custom: '' })
+const jumpForm = ref({ mode: '', custom: '' })
 
 function templateOf(key: string): string {
   const host = JUMP_PRESETS[key]
   return host ? `https://${host}/capi/auth/logout?redirectUrl={TARGET}` : ''
 }
 
-/** 把多选 + 自定义 合成 jump_url（多行文本） */
-function buildJumpUrl(keys: string[], custom: string): string {
-  const lines: string[] = []
-  for (const k of keys) {
-    if (k === JUMP_CUSTOM) {
-      lines.push(...custom.split('\n').map((x) => x.trim()).filter(Boolean))
-    } else {
-      const t = templateOf(k)
-      if (t) lines.push(t)
-    }
+/** 单选模式 → jump_url */
+function buildJumpUrl(mode: string, custom: string): string {
+  if (mode === 'shaanxi' || mode === 'weinan') return templateOf(mode)
+  if (mode === 'random') {
+    return [templateOf('shaanxi'), templateOf('weinan')].filter(Boolean).join('\n')
   }
-  return lines.join('\n')
+  if (mode === 'custom') {
+    return custom.split('\n').map((x) => x.trim()).filter(Boolean).join('\n')
+  }
+  return ''
 }
 
-/** 把已存的 jump_url 反解成多选状态 */
-function parseJumpUrl(raw: string): { keys: string[], custom: string } {
-  const keys: string[] = []
-  const customLines: string[] = []
-  for (const line of String(raw || '').split('\n').map((x) => x.trim()).filter(Boolean)) {
-    const hit = Object.keys(JUMP_PRESETS).find((k) => line.includes(JUMP_PRESETS[k]))
-    if (hit) {
-      if (!keys.includes(hit)) keys.push(hit)
-    } else {
-      customLines.push(line)
-    }
+/** jump_url → 单选状态 */
+function parseJumpUrl(raw: string): { mode: string, custom: string } {
+  const lines = String(raw || '').split('\n').map((x) => x.trim()).filter(Boolean)
+  if (!lines.length) return { mode: '', custom: '' }
+  const isShaanxi = (l: string) => l.includes(JUMP_PRESETS.shaanxi)
+  const isWeinan = (l: string) => l.includes(JUMP_PRESETS.weinan)
+  const presetOnly = lines.every((l) => isShaanxi(l) || isWeinan(l))
+  if (presetOnly) {
+    const hasS = lines.some(isShaanxi)
+    const hasW = lines.some(isWeinan)
+    if (hasS && hasW) return { mode: 'random', custom: '' }
+    if (hasS) return { mode: 'shaanxi', custom: '' }
+    if (hasW) return { mode: 'weinan', custom: '' }
   }
-  if (customLines.length) keys.push(JUMP_CUSTOM)
-  return { keys, custom: customLines.join('\n') }
+  return { mode: 'custom', custom: lines.join('\n') }
 }
 const created = ref<PortalEntry | null>(null)
 
@@ -89,7 +89,7 @@ async function load() {
 
 function openCreate() {
   if (!canCreate.value) return
-  form.value = { title: '', targetSlug: targets.value[0]?.slug || '', note: '', jumpKeys: [] }
+  form.value = { title: '', targetSlug: targets.value[0]?.slug || '', note: '', jumpMode: '', jumpCustom: '' }
   created.value = null
   dialogVisible.value = true
 }
@@ -105,7 +105,7 @@ async function submit() {
       title: form.value.title.trim() || undefined,
       targetSlug: form.value.targetSlug,
       note: form.value.note.trim() || undefined,
-      jumpUrl: buildJumpUrl(form.value.jumpKeys, '') || undefined,
+      jumpUrl: buildJumpUrl(form.value.jumpMode, form.value.jumpCustom) || undefined,
     })
     created.value = row
     await load()
@@ -138,14 +138,14 @@ async function toggle(row: PortalEntry) {
 function editJump(row: PortalEntry) {
   jumpRow.value = row
   const parsed = parseJumpUrl(row.jumpUrl)
-  jumpForm.value = { keys: parsed.keys, custom: parsed.custom }
+  jumpForm.value = { mode: parsed.mode, custom: parsed.custom }
   jumpDialogVisible.value = true
 }
 
 async function saveJump() {
   jumpSaving.value = true
   try {
-    const url = buildJumpUrl(jumpForm.value.keys, jumpForm.value.custom)
+    const url = buildJumpUrl(jumpForm.value.mode, jumpForm.value.custom)
     await updatePortalEntry(jumpRow.value!.id, { jumpUrl: url })
     ElMessage.success('已保存')
     jumpDialogVisible.value = false
@@ -278,22 +278,29 @@ onMounted(load)
               />
             </el-select>
           </el-form-item>
-          <el-form-item label="自定义跳转链接">
+          <el-form-item label="自定义跳转链接（单选）">
             <el-select
-              v-model="form.jumpKeys"
-              multiple
+              v-model="form.jumpMode"
               clearable
-              placeholder="不选则打开客服页"
+              placeholder="不跳转，直接打开客服页"
               style="width: 100%"
             >
               <el-option
-                v-for="(label, key) in JUMP_LABELS"
-                :key="key"
-                :label="label"
-                :value="key"
+                v-for="o in JUMP_OPTIONS"
+                :key="o.value"
+                :label="o.label"
+                :value="o.value"
               />
             </el-select>
-            <div class="hint">可多选，选中多个时每次访问随机轮换；留空则打开客服页</div>
+            <el-input
+              v-if="form.jumpMode === 'custom'"
+              v-model="form.jumpCustom"
+              type="textarea"
+              :rows="3"
+              placeholder="每行一个 https://..."
+              style="margin-top: 8px"
+            />
+            <div class="hint">只能选一个；选「随机」时每次访问在陕西/渭南之间随机</div>
           </el-form-item>
           <el-form-item label="备注">
             <el-input v-model="form.note" maxlength="200" placeholder="仅团队内部可见" />
@@ -311,24 +318,22 @@ onMounted(load)
 
     <el-dialog v-model="jumpDialogVisible" title="设置自定义跳转" width="92%" style="max-width: 520px">
       <el-form label-position="top">
-        <el-form-item label="选择入口（可多选，随机轮换）">
+        <el-form-item label="选择入口（单选）">
           <el-select
-            v-model="jumpForm.keys"
-            multiple
+            v-model="jumpForm.mode"
             clearable
-            placeholder="不选则打开客服页"
+            placeholder="不跳转，直接打开客服页"
             style="width: 100%"
           >
             <el-option
-              v-for="(label, key) in JUMP_LABELS"
-              :key="key"
-              :label="label"
-              :value="key"
+              v-for="o in JUMP_OPTIONS"
+              :key="o.value"
+              :label="o.label"
+              :value="o.value"
             />
-            <el-option label="自定义链接" value="custom" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="jumpForm.keys.includes('custom')" label="自定义链接（每行一个）">
+        <el-form-item v-if="jumpForm.mode === 'custom'" label="自定义链接（每行一个）">
           <el-input
             v-model="jumpForm.custom"
             type="textarea"
@@ -336,7 +341,7 @@ onMounted(load)
             placeholder="https://your-domain.com/path"
           />
         </el-form-item>
-        <div class="hint">选中多个时每次访问随机挑一条；全部清空 = 恢复打开客服页</div>
+        <div class="hint">只能选一个；清空 = 恢复打开客服页；选「随机」= 每次在陕西/渭南之间随机</div>
       </el-form>
       <template #footer>
         <el-button @click="jumpDialogVisible = false">取消</el-button>
