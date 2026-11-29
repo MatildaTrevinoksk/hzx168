@@ -88,6 +88,11 @@ const router = createRouter({
           component: () => import('@/views/team/DeployLinks.vue'),
         },
         {
+          path: 'portal',
+          name: 'team-portal',
+          component: () => import('@/views/team/PortalDeploy.vue'),
+        },
+        {
           path: 'settings',
           name: 'team-settings',
           component: () => import('@/views/team/TeamSettings.vue'),
@@ -114,6 +119,12 @@ const router = createRouter({
           path: 'deploy',
           name: 'admin-deploy',
           component: () => import('@/views/admin/DeployPlatforms.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'portal',
+          name: 'admin-portal',
+          component: () => import('@/views/admin/PortalGrants.vue'),
           meta: { requiresAdmin: true },
         },
       ],

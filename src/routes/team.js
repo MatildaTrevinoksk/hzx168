@@ -451,5 +451,8 @@ router.patch('/domains', async (req, res) => {
 const deployTeamRoutes = require('./deploy-team');
 router.use(deployTeamRoutes);
 
+const portalTeamRoutes = require('./portal-team');
+router.use(portalTeamRoutes);
+
 module.exports = router;
 

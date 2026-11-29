@@ -393,4 +393,16 @@ export interface DeployLink {
   publishedAt?: string | null
   createdAt: string
   updatedAt?: string
+  /** 千问 CDN 应用地址（生成成功后才有值） */
+  qwenShareUrl?: string
+  /** 千问侧会话地址（兼容旧版对话分享） */
+  qwenSessionUrl?: string
+  /** 发布状态：idle 未发布 / publishing 生成中 / published 已发布 / failed 失败 */
+  publishStatus?: DeployPublishStatus
+  publishError?: string
+  publishedToPlatformAt?: string | null
+  /** 渲染模式：live 直达客服 / teaser 落地页 */
+  renderMode?: 'teaser' | 'live'
 }
+
+export type DeployPublishStatus = 'idle' | 'publishing' | 'published' | 'failed'

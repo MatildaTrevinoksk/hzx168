@@ -330,6 +330,31 @@ async function migrate() {
     )
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_deploy_links_team ON deploy_links (team_id, created_at DESC)`);
+
+  // ---- 入口部署（portal）----
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS team_portal_grants (
+      team_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      enabled    BOOLEAN NOT NULL DEFAULT FALSE,
+      granted_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS portal_entries (
+      id          SERIAL PRIMARY KEY,
+      team_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title       VARCHAR(64) NOT NULL DEFAULT '',
+      slug        VARCHAR(32) NOT NULL UNIQUE,
+      target_slug VARCHAR(32) NOT NULL,
+      status      VARCHAR(16) NOT NULL DEFAULT 'enabled' CHECK (status IN ('enabled', 'disabled')),
+      note        VARCHAR(200) NOT NULL DEFAULT '',
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_portal_entries_team ON portal_entries (team_id, created_at DESC)`);
 }
 
 module.exports = { migrate, slug };

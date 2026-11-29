@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
-import { Cellphone, ChatDotRound, Link, Setting, Share, User } from '@element-plus/icons-vue'
+import { computed, onMounted, ref } from 'vue'
+import { Cellphone, ChatDotRound, Link, Promotion, Setting, Share, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import WorkbenchLayout from '@/components/cs/WorkbenchLayout.vue'
@@ -9,12 +9,14 @@ import { useChatSocket } from '@/composables/useChatSocket'
 import { usePresenceStore } from '@/stores/presence'
 import { armNotifySound } from '@/utils/notifySound'
 import { useTeamStore } from '@/stores/team'
+import { fetchPortalOverview } from '@/api/portal'
 
 const router = useRouter()
 const route = useRoute()
 const session = useSessionStore()
 const team = useTeamStore()
 const presence = usePresenceStore()
+const portalEnabled = ref(false)
 
 useChatSocket({
   token: () => session.state.token,
@@ -33,6 +35,7 @@ const menus = computed(() => {
     items.push({ path: '/home/hosted-accounts', label: '托管账号', icon: Cellphone })
     items.push({ path: '/home/deploy-links', label: '部署链接', icon: Share })
   }
+  if (portalEnabled.value) items.push({ path: '/home/portal', label: '入口部署', icon: Promotion })
   items.push({ path: '/home/settings', label: '设置', icon: Setting })
   return items
 })
@@ -52,6 +55,9 @@ onMounted(() => {
   team.loadProfile().catch(() => {})
   team.loadAgents().catch(() => {})
   team.loadDeployNav().catch(() => {})
+  fetchPortalOverview()
+    .then((ov) => { portalEnabled.value = ov.enabled })
+    .catch(() => {})
 })
 </script>
 

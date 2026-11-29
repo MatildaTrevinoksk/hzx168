@@ -31,6 +31,8 @@ app.use('/api/team', teamRoutes);
 app.use('/api/agent', agentRoutes);
 app.use('/api/cs', csRoutes);
 app.use('/api/deploy', deployPublicRoutes);
+const portalPublicRoutes = require('./routes/portal-public');
+app.use('/api/portal', portalPublicRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ code: 404, message: '接口不存在' });

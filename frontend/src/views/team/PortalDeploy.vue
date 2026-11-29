@@ -1,0 +1,245 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  createPortalEntry,
+  deletePortalEntry,
+  fetchPortalEntries,
+  fetchPortalOverview,
+  updatePortalEntry,
+  type PortalEntry,
+  type PortalTarget,
+} from '@/api/portal'
+
+const loading = ref(false)
+const enabled = ref(false)
+const targets = ref<PortalTarget[]>([])
+const rows = ref<PortalEntry[]>([])
+
+const dialogVisible = ref(false)
+const submitting = ref(false)
+const form = ref({ title: '', targetSlug: '', note: '' })
+const created = ref<PortalEntry | null>(null)
+
+const canCreate = computed(() => enabled.value && targets.value.length > 0)
+
+async function load() {
+  loading.value = true
+  try {
+    const [ov, list] = await Promise.all([fetchPortalOverview(), fetchPortalEntries()])
+    enabled.value = ov.enabled
+    targets.value = ov.targets
+    rows.value = list.list
+  } catch (e: any) {
+    ElMessage.error(e?.message || '加载失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+function openCreate() {
+  if (!canCreate.value) return
+  form.value = { title: '', targetSlug: targets.value[0]?.slug || '', note: '' }
+  created.value = null
+  dialogVisible.value = true
+}
+
+async function submit() {
+  if (!form.value.targetSlug) {
+    ElMessage.warning('请选择要指向的客服')
+    return
+  }
+  submitting.value = true
+  try {
+    const row = await createPortalEntry({
+      title: form.value.title.trim() || undefined,
+      targetSlug: form.value.targetSlug,
+      note: form.value.note.trim() || undefined,
+    })
+    created.value = row
+    await load()
+    ElMessage.success('入口已创建')
+  } catch (e: any) {
+    ElMessage.error(e?.message || '创建失败')
+  } finally {
+    submitting.value = false
+  }
+}
+
+function copy(text: string, tip = '已复制') {
+  navigator.clipboard.writeText(text).then(
+    () => ElMessage.success(tip),
+    () => ElMessage.error('复制失败'),
+  )
+}
+
+async function toggle(row: PortalEntry) {
+  const next = row.status === 'enabled' ? 'disabled' : 'enabled'
+  try {
+    await updatePortalEntry(row.id, { status: next })
+    row.status = next
+    ElMessage.success(next === 'enabled' ? '已启用' : '已停用')
+  } catch (e: any) {
+    ElMessage.error(e?.message || '操作失败')
+  }
+}
+
+async function remove(row: PortalEntry) {
+  try {
+    await ElMessageBox.confirm(`删除后「${row.title || row.slug}」将无法访问，确定删除吗？`, '删除入口', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  try {
+    await deletePortalEntry(row.id)
+    rows.value = rows.value.filter((r) => r.id !== row.id)
+    ElMessage.success('已删除')
+  } catch (e: any) {
+    ElMessage.error(e?.message || '删除失败')
+  }
+}
+
+function targetName(slug: string) {
+  return targets.value.find((t) => t.slug === slug)?.name || slug
+}
+
+function fmt(v?: string) {
+  return v ? new Date(v).toLocaleString('zh-CN', { hour12: false }) : '—'
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="page">
+    <header class="head">
+      <div>
+        <h1>入口部署</h1>
+        <p class="sub">创建对外访问入口，打开后直接进入对应客服的会话窗口。</p>
+      </div>
+      <div class="tools">
+        <el-button @click="load">刷新</el-button>
+        <el-button type="primary" :disabled="!canCreate" @click="openCreate">新建入口</el-button>
+      </div>
+    </header>
+
+    <el-alert
+      v-if="!enabled"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="尚未开通入口部署权限"
+      description="请联系超级管理员在「入口部署授权」中为你的团队开启。"
+      class="tip"
+    />
+
+    <el-table v-loading="loading" :data="rows" empty-text="还没有入口">
+      <el-table-column label="名称" min-width="160">
+        <template #default="{ row }">
+          <div class="name">{{ row.title || '(未命名)' }}</div>
+          <div class="mono">#{{ row.id }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column label="指向客服" min-width="150">
+        <template #default="{ row }">{{ targetName(row.targetSlug) }}</template>
+      </el-table-column>
+      <el-table-column label="入口地址" min-width="280">
+        <template #default="{ row }">
+          <div class="url-row">
+            <span class="url">{{ row.url }}</span>
+            <el-button type="primary" link @click="copy(row.url, '入口地址已复制')">复制</el-button>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" width="100">
+        <template #default="{ row }">
+          <el-tag :type="row.status === 'enabled' ? 'success' : 'info'" effect="light">
+            {{ row.status === 'enabled' ? '启用' : '停用' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="创建时间" width="170">
+        <template #default="{ row }">{{ fmt(row.createdAt) }}</template>
+      </el-table-column>
+      <el-table-column label="操作" width="170" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="toggle(row)">
+            {{ row.status === 'enabled' ? '停用' : '启用' }}
+          </el-button>
+          <el-button link type="danger" @click="remove(row)">删除</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <el-dialog v-model="dialogVisible" :title="created ? '入口已创建' : '新建入口'" width="92%" style="max-width: 520px">
+      <template v-if="created">
+        <p class="lead">入口已生成，复制下面的地址即可对外使用。打开后直接进入客服会话。</p>
+        <div class="url-box">
+          <span class="mono">{{ created.url }}</span>
+          <el-button type="primary" @click="copy(created!.url, '入口地址已复制')">复制入口地址</el-button>
+        </div>
+      </template>
+      <template v-else>
+        <el-form label-position="top">
+          <el-form-item label="入口名称">
+            <el-input v-model="form.title" maxlength="64" placeholder="例如：在线咨询" />
+          </el-form-item>
+          <el-form-item label="指向客服" required>
+            <el-select v-model="form.targetSlug" placeholder="选择客服" style="width: 100%">
+              <el-option
+                v-for="t in targets"
+                :key="t.slug"
+                :label="`${t.name}（${t.slug}）`"
+                :value="t.slug"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="备注">
+            <el-input v-model="form.note" maxlength="200" placeholder="仅团队内部可见" />
+          </el-form-item>
+        </el-form>
+      </template>
+      <template #footer>
+        <el-button v-if="created" type="primary" @click="dialogVisible = false">完成</el-button>
+        <template v-else>
+          <el-button @click="dialogVisible = false">取消</el-button>
+          <el-button type="primary" :loading="submitting" @click="submit">创建</el-button>
+        </template>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.page { padding: 4px; }
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+h1 { font-size: 18px; margin: 0 0 6px; }
+.sub { margin: 0; color: #6b7c7c; font-size: 13px; }
+.tools { display: flex; gap: 8px; }
+.tip { margin-bottom: 14px; }
+.name { font-weight: 600; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #6b7c7c; word-break: break-all; }
+.url-row { display: flex; align-items: center; gap: 8px; }
+.url { font-size: 12.5px; word-break: break-all; color: #0e8f82; }
+.lead { margin: 0 0 12px; color: #5b6b6b; font-size: 14px; }
+.url-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #f2f7f6;
+  border-radius: 10px;
+  padding: 12px 14px;
+  flex-wrap: wrap;
+}
+</style>

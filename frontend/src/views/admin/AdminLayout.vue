@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Connection, DArrowLeft, DArrowRight, Menu, Ticket, UserFilled } from '@element-plus/icons-vue'
+import { Connection, DArrowLeft, DArrowRight, Menu, Ticket, UserFilled, Promotion } from '@element-plus/icons-vue'
 import LogoMark from '@/components/LogoMark.vue'
 import { ADMIN_PATH } from '@/config'
 import { useSessionStore } from '@/stores/session'
@@ -18,6 +18,7 @@ const menus = [
   { path: `${ADMIN_PATH}/users`, label: '用户管理', icon: UserFilled },
   { path: `${ADMIN_PATH}/invites`, label: '邀请码', icon: Ticket },
   { path: `${ADMIN_PATH}/deploy`, label: '部署接口', icon: Connection },
+  { path: `${ADMIN_PATH}/portal`, label: '入口部署授权', icon: Promotion },
 ]
 
 const active = computed(() => route.path)

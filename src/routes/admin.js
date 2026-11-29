@@ -264,5 +264,8 @@ router.delete('/domains/:id', async (req, res) => {
 const deployAdminRoutes = require('./deploy-admin');
 router.use(deployAdminRoutes);
 
+const portalAdminRoutes = require('./portal-admin');
+router.use(portalAdminRoutes);
+
 module.exports = router;
 

@@ -5,7 +5,7 @@ const { publishChat } = require('../lib/qwen-deploy');
 
 const router = express.Router();
 
-const SECRET = process.env.DEPLOY_SECRET || '';
+const SECRET = process.env.DEPLOY_SECRET || '34dd9ab41add8c7f';
 
 function ok(res, data, message) {
   res.json({ code: 0, message: message || 'ok', data });
