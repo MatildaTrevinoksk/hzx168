@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as api from '@/api/domain-shop'
 import * as wallet from '@/api/wallet'
@@ -15,6 +15,57 @@ const pageSize = 24
 const q = ref('')
 const overview = ref<any>(null)
 const myBalance = ref(0)
+const picked = ref<number[]>([])
+const batch = reactive({
+  visible: false,
+  contact: '',
+  remark: '',
+  siteMode: 'embed' as 'embed' | 'standalone',
+  submitting: false,
+})
+
+const pickedItems = computed(() => items.value.filter((x) => picked.value.includes(x.id)))
+const pickedTotal = computed(() => pickedItems.value.reduce((sum, x) => sum + Number(x.price), 0))
+const allPicked = computed(() => items.value.length > 0 && picked.value.length === items.value.length)
+
+function togglePick(id: number) {
+  const i = picked.value.indexOf(id)
+  if (i >= 0) picked.value.splice(i, 1)
+  else picked.value.push(id)
+}
+
+function toggleAll() {
+  picked.value = allPicked.value ? [] : items.value.map((x) => x.id)
+}
+
+function openBatch() {
+  if (!picked.value.length) return ElMessage.warning('请先选择域名')
+  batch.contact = ''
+  batch.remark = ''
+  batch.siteMode = 'embed'
+  batch.visible = true
+}
+
+async function submitBatch() {
+  if (!batch.contact.trim()) return ElMessage.warning('请填联系方式')
+  batch.submitting = true
+  try {
+    const r = await api.placeBatchOrder({
+      items: picked.value.map((id) => ({ productId: id })),
+      contact: batch.contact.trim(),
+      remark: batch.remark.trim(),
+      siteMode: batch.siteMode,
+    })
+    batch.visible = false
+    picked.value = []
+    ElMessage.success(`已购买 ${r.count} 个，扣 ${Number(r.total).toFixed(2)} U，余额 ${Number(r.balanceAfter).toFixed(2)} U`)
+    await Promise.all([loadProducts(), loadOverview(), loadOrders(), loadBalance()])
+  } catch (e: any) {
+    ElMessage.error(e?.message || '批量购买失败')
+  } finally {
+    batch.submitting = false
+  }
+}
 
 const ORDER_LABEL: Record<string, string> = {
   pending: '待付款',
@@ -156,13 +207,21 @@ onMounted(() => {
         <div class="toolbar">
           <el-input v-model="q" placeholder="搜索域名/标签" clearable style="width: 240px" @keyup.enter="loadProducts" />
           <el-button type="primary" @click="loadProducts">搜索</el-button>
-          <span class="muted">共 {{ total }} 个在售域名</span>
+          <el-button @click="toggleAll">{{ allPicked ? '取消全选' : '全选本页' }}</el-button>
+          <el-button type="success" :disabled="!picked.length" @click="openBatch">
+            批量购买 ({{ picked.length }})
+          </el-button>
+          <span class="muted" v-if="picked.length">
+            已选 {{ picked.length }} 个，合计 <b class="price">{{ pickedTotal.toFixed(2) }}</b> U
+          </span>
+          <span class="muted" v-else>共 {{ total }} 个在售域名</span>
         </div>
 
         <div class="grid" v-loading="loading">
           <el-empty v-if="!loading && !items.length" description="暂时没有在售域名" style="grid-column: 1 / -1" />
           <div v-for="p in items" :key="p.id" class="card">
             <div class="card-top">
+              <el-checkbox :model-value="picked.includes(p.id)" @change="togglePick(p.id)" />
               <strong class="domain">{{ p.domain }}</strong>
               <span class="badge" v-if="p.tags">{{ p.tags.split(',')[0] }}</span>
             </div>
@@ -210,6 +269,48 @@ onMounted(() => {
       </el-tab-pane>
     </el-tabs>
 
+    <el-dialog v-model="batch.visible" title="批量购买" width="560px">
+      <div class="batch-summary">
+        <span>已选 <b>{{ pickedItems.length }}</b> 个</span>
+        <span>合计 <b class="price">{{ pickedTotal.toFixed(2) }}</b> U</span>
+        <span>余额 <b :class="myBalance >= pickedTotal ? 'bal-ok' : 'warn'">{{ myBalance.toFixed(2) }}</b> U</span>
+      </div>
+      <el-table :data="pickedItems" size="small" max-height="200" style="margin: 10px 0">
+        <el-table-column label="域名" min-width="170" prop="domain" />
+        <el-table-column label="价格" width="100">
+          <template #default="{ row }">{{ Number(row.price).toFixed(2) }} U</template>
+        </el-table-column>
+      </el-table>
+      <el-form label-width="76px">
+        <el-form-item label="建站模式">
+          <el-radio-group v-model="batch.siteMode">
+            <el-radio value="embed">内嵌客服</el-radio>
+            <el-radio value="standalone">独立跳转</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="联系方式">
+          <el-input v-model="batch.contact" placeholder="邮箱 / TG / 微信" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="batch.remark" type="textarea" :rows="2" placeholder="选填" />
+        </el-form-item>
+      </el-form>
+      <el-alert
+        v-if="myBalance < pickedTotal"
+        type="error"
+        :closable="false"
+        show-icon
+        title="余额不足"
+        :description="'还差 ' + (pickedTotal - myBalance).toFixed(2) + ' USDT，请先充值'"
+      />
+      <template #footer>
+        <el-button @click="batch.visible = false">取消</el-button>
+        <el-button type="primary" :loading="batch.submitting" :disabled="myBalance < pickedTotal" @click="submitBatch">
+          确认购买
+        </el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="buy.visible" title="确认购买" width="460px">
       <div v-if="buy.product" class="buy-box">
         <div class="buy-row"><span>域名</span><strong>{{ buy.product.domain }}</strong></div>
@@ -251,6 +352,10 @@ h1 { font-size: 18px; margin: 0 0 6px; }
 .bal-tip strong { font-size: 16px; color: #1f2d3d; }
 .bal-tip strong.ok { color: #2aa76a; }
 .warn { color: #e2483d; }
+.batch-summary { display: flex; gap: 20px; font-size: 13px; color: #6b7c7c; padding: 4px 0; }
+.batch-summary b { color: #1f2d3d; font-size: 15px; }
+.batch-summary b.price { color: #e2483d; }
+.batch-summary b.bal-ok { color: #2aa76a; }
 .stat { display: flex; flex-direction: column; align-items: center; }
 .stat .n { font-size: 20px; font-weight: 600; color: #1f2d3d; }
 .stat .l { font-size: 12px; color: #8a97a6; }

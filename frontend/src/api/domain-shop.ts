@@ -135,6 +135,21 @@ export async function placeDomainOrder(body: {
   return unwrap(data)
 }
 
+export async function placeBatchOrder(body: {
+  items: { productId: number }[]
+  contact?: string
+  remark?: string
+  siteMode?: string
+}): Promise<{
+  count: number
+  total: number
+  balanceAfter: number
+  orders: { orderNo: string; domain: string; price: string; siteId: number }[]
+}> {
+  const { data } = await http.post('/team/domain-shop/orders/batch', body, { timeout: 120000 })
+  return unwrap(data)
+}
+
 export async function fetchMyOrders(params: {
   page?: number
   pageSize?: number

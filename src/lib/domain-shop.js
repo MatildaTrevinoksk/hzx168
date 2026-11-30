@@ -531,6 +531,115 @@ async function shopOverview() {
   return r.rows[0];
 }
 
+/**
+ * 批量下单：一次买多个域名，合并扣一次余额。
+ * 任何一个域名不可买（已售/下架/不存在）→ 整单失败，不做部分成交。
+ */
+async function createOrderBatch({ buyerId, buyerUsername, items = [], contact, remark, siteMode }) {
+  if (!Array.isArray(items) || !items.length) throw new Error('请先选择域名');
+  const ids = items.map((x) => Number(x && x.productId !== undefined ? x.productId : x)).filter((x) => Number.isFinite(x));
+  if (!ids.length) throw new Error('域名不合法');
+  if (ids.length > 50) throw new Error('一次最多购买 50 个');
+
+  const uniq = [...new Set(ids)];
+  const client = await pool.connect();
+  const created = [];
+
+  try {
+    await client.query('BEGIN');
+
+    // 锁商品
+    const prodRes = await client.query(
+      'SELECT * FROM domain_products WHERE id = ANY($1::int[]) FOR UPDATE',
+      [uniq]
+    );
+    const products = prodRes.rows;
+    if (products.length !== uniq.length) throw new Error('部分域名不存在，请刷新后重试');
+
+    const bad = products.filter((p) => p.status !== 'on_sale');
+    if (bad.length) {
+      throw new Error('以下域名已售出或已下架：' + bad.map((p) => p.domain).join('、'));
+    }
+
+    const total = products.reduce((sum, p) => sum + Number(p.price), 0);
+    const mode = (siteMode || 'embed') === 'standalone' ? 'standalone' : 'embed';
+
+    // 扣余额（一次）
+    const cur = await client.query('SELECT balance_usdt FROM users WHERE id = $1 FOR UPDATE', [buyerId]);
+    if (!cur.rows[0]) throw new Error('用户不存在');
+    const bal = Number(cur.rows[0].balance_usdt);
+    if (bal < total) {
+      throw new Error(
+        `余额不足：需要 ${total.toFixed(2)} USDT，当前 ${bal.toFixed(2)} USDT，还差 ${(total - bal).toFixed(2)}`
+      );
+    }
+    const after = Number((bal - total).toFixed(6));
+    await client.query('UPDATE users SET balance_usdt = $1, updated_at = now() WHERE id = $2', [after, buyerId]);
+    await client.query(
+      `INSERT INTO balance_logs (user_id, kind, currency, amount, balance_after, ref_type, remark)
+       VALUES ($1, 'purchase', 'USDT', $2, $3, 'domain_order', $4)`,
+      [buyerId, -total, after, `批量购买 ${products.length} 个域名`]
+    );
+
+    // 逐个建订单 + 站点
+    for (const product of products) {
+      const orderNo = genOrderNo() + String(created.length + 1);
+      const ins = await client.query(
+        `INSERT INTO domain_orders
+           (order_no, product_id, domain, price, buyer_id, buyer_username, contact, remark,
+            status, pay_method, site_mode, embed_url)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'paid','balance',$9,$10)
+         RETURNING *`,
+        [
+          orderNo, product.id, product.domain, product.price, buyerId,
+          String(buyerUsername || '').slice(0, 120),
+          String(contact || '').slice(0, 190),
+          String(remark || '').slice(0, 2000),
+          mode, String(items.find((x) => Number(x.productId || x) === product.id && x.embedUrl)?.embedUrl || '').slice(0, 2000),
+        ]
+      );
+
+      await client.query(
+        "UPDATE domain_products SET status = 'sold', updated_at = now() WHERE id = $1",
+        [product.id]
+      );
+
+      const st = await client.query(
+        `INSERT INTO user_sites (user_id, domain, product_id, order_id, mode, embed_url, status)
+         VALUES ($1,$2,$3,$4,$5,$6,'creating') RETURNING *`,
+        [buyerId, product.domain, product.id, ins.rows[0].id, mode, '']
+      );
+      await client.query('UPDATE domain_orders SET site_id = $1 WHERE id = $2', [st.rows[0].id, ins.rows[0].id]);
+
+      created.push({ order: ins.rows[0], site: st.rows[0] });
+    }
+
+    await client.query('COMMIT');
+
+    // 异步建站
+    for (const c of created) {
+      const siteId = c.site.id;
+      setImmediate(() => {
+        siteLib.provision(siteId).catch((e) => {
+          console.error('[site] provision failed', siteId, e.message);
+        });
+      });
+    }
+
+    return {
+      count: created.length,
+      total,
+      balanceAfter: after,
+      orders: created.map((c) => ({ orderNo: c.order.order_no, domain: c.order.domain, price: c.order.price, siteId: c.site.id })),
+    };
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   PRODUCT_STATUS,
   ORDER_STATUS,
@@ -547,6 +656,7 @@ module.exports = {
   resolveOne,
   listOrders,
   createOrder,
+  createOrderBatch,
   updateOrderStatus,
   shopOverview,
 };

@@ -155,6 +155,24 @@ teamRouter.post('/orders', async (req, res) => {
   }
 });
 
+teamRouter.post('/orders/batch', async (req, res) => {
+  try {
+    const user = req.user || {};
+    const b = req.body || {};
+    const r = await shop.createOrderBatch({
+      buyerId: user.id,
+      buyerUsername: user.username,
+      items: b.items || [],
+      contact: b.contact,
+      remark: b.remark,
+      siteMode: b.siteMode,
+    });
+    res.json({ code: 0, data: r });
+  } catch (e) {
+    res.status(400).json({ code: 400, message: e.message });
+  }
+});
+
 teamRouter.get('/orders', async (req, res) => {
   try {
     const user = req.user || {};
