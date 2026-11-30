@@ -143,6 +143,29 @@ export interface DomainCheckResult {
   dns?: { ok: boolean | null; ips?: string[]; reason: string }
 }
 
+export interface JuyuBalance {
+  total: number | null
+  frozen: number | null
+  available: number | null
+  pending: number | null
+  points: number | null
+  currency: string
+  uid: string
+  fetchedAt: string
+}
+
+export interface JuyuRecharge {
+  userCenter: string
+  hint: string
+  telegram: string
+  service: string
+}
+
+export async function fetchJuyuBalance(): Promise<{ balance: JuyuBalance; recharge: JuyuRecharge }> {
+  const { data } = await http.get('/team/domains/balance', { timeout: 120000 })
+  return unwrap(data)
+}
+
 export async function checkDomains(domains: string[]): Promise<Record<string, DomainCheckResult>> {
   const { data } = await http.post('/team/domains/check', { domains }, { timeout: 120000 })
   const payload = unwrap<{ result: Record<string, DomainCheckResult> }>(data)

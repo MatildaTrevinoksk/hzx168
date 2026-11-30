@@ -8,3 +8,4 @@ node_modules/
 .adminpath
 data/*.xdb
 uploads/
+src/lib/juyu-auth.json

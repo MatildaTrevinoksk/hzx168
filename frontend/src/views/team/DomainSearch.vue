@@ -13,6 +13,26 @@ const items = ref<OnePriceDomain[]>([])
 const checking = ref(false)
 const checkMap = ref<Record<string, any>>({})
 const showAll = ref(false)
+const balance = ref<any>(null)
+const recharge = ref<any>(null)
+const balanceLoading = ref(false)
+
+async function loadBalance() {
+  balanceLoading.value = true
+  try {
+    const r = await deployApi.fetchJuyuBalance()
+    balance.value = r.balance
+    recharge.value = r.recharge
+  } catch (e: any) {
+    ElMessage.warning('余额查询失败：' + (e?.message || '未知'))
+  } finally {
+    balanceLoading.value = false
+  }
+}
+
+function openRecharge() {
+  if (recharge.value?.userCenter) window.open(recharge.value.userCenter, '_blank', 'noopener')
+}
 
 /** 默认只显示国际注册商（后端已标记 registrar.ok） */
 const visibleItems = computed(() => {
@@ -95,6 +115,7 @@ async function autoCheck() {
 }
 
 onMounted(async () => {
+  loadBalance()
   await load()
   await autoCheck()
 })
@@ -124,6 +145,40 @@ onMounted(async () => {
         <el-switch v-model="showAll" active-text="显示全部" style="margin-left: 8px" />
       </div>
     </header>
+
+    <el-card shadow="never" class="balance-card" v-loading="balanceLoading">
+      <div class="bal-row">
+        <div class="bal-item">
+          <span class="bal-label">聚域余额</span>
+          <span class="bal-value">{{ balance ? (balance.total ?? 0) : '—' }}<small>元</small></span>
+        </div>
+        <div class="bal-item">
+          <span class="bal-label">可用</span>
+          <span class="bal-value ok">{{ balance ? (balance.available ?? 0) : '—' }}</span>
+        </div>
+        <div class="bal-item">
+          <span class="bal-label">冻结</span>
+          <span class="bal-value">{{ balance ? (balance.frozen ?? 0) : '—' }}</span>
+        </div>
+        <div class="bal-item">
+          <span class="bal-label">待结算</span>
+          <span class="bal-value">{{ balance ? (balance.pending ?? 0) : '—' }}</span>
+        </div>
+        <div class="bal-item">
+          <span class="bal-label">积分</span>
+          <span class="bal-value">{{ balance ? (balance.points ?? 0) : '—' }}</span>
+        </div>
+        <div class="bal-item">
+          <span class="bal-label">账号</span>
+          <span class="bal-value small">{{ balance?.uid || '—' }}</span>
+        </div>
+        <div class="bal-actions">
+          <el-button size="small" @click="loadBalance">刷新余额</el-button>
+          <el-button size="small" type="primary" @click="openRecharge">去聚域充值</el-button>
+        </div>
+      </div>
+      <p class="bal-hint" v-if="recharge">{{ recharge.hint }}</p>
+    </el-card>
 
     <el-card shadow="never" class="panel">
       <div class="toolbar">
@@ -197,6 +252,16 @@ h1 { font-size: 18px; margin: 0 0 6px; }
 .sub { margin: 0; color: #6b7c7c; font-size: 13px; }
 .tools { display: flex; gap: 8px; align-items: center; }
 .panel { border-radius: 12px; }
+.balance-card { border-radius: 12px; margin-bottom: 14px; }
+.bal-row { display: flex; align-items: center; gap: 26px; flex-wrap: wrap; }
+.bal-item { display: flex; flex-direction: column; gap: 2px; }
+.bal-label { font-size: 12px; color: #8a97a6; }
+.bal-value { font-size: 20px; font-weight: 600; color: #1f2d3d; }
+.bal-value.ok { color: #2aa76a; }
+.bal-value.small { font-size: 14px; }
+.bal-value small { font-size: 12px; margin-left: 2px; color: #8a97a6; }
+.bal-actions { margin-left: auto; display: flex; gap: 8px; }
+.bal-hint { margin: 10px 0 0; font-size: 12px; color: #8a97a6; }
 .toolbar {
   display: flex; align-items: center; justify-content: space-between;
   gap: 12px; margin-bottom: 12px; flex-wrap: wrap;

@@ -173,6 +173,16 @@ router.post('/domains/check', async (req, res) => {
   }
 });
 
+router.get('/domains/balance', async (req, res) => {
+  try {
+    const balance = await juyu.getBalance();
+    res.json({ code: 0, data: { balance, recharge: juyu.RECHARGE } });
+  } catch (err) {
+    console.error('[juyu] balance failed:', err && err.message);
+    res.status(500).json({ code: 500, message: '查询余额失败：' + ((err && err.message) || '') });
+  }
+});
+
 router.get('/deploy-links', async (req, res) => {
   try {
     const list = await listLinks(req.teamId);
