@@ -148,11 +148,28 @@ router.get('/domains/one-price', async (req, res) => {
   try {
     const page = Math.max(1, Number(req.query.page) || 1);
     const keyword = String(req.query.keyword || '').trim().slice(0, 40);
-    const result = await juyu.listOnePrice({ page, keyword });
+    const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 50));
+    const result = await juyu.listFiltered({ page, keyword, limit });
     res.json({ code: 0, data: result });
   } catch (err) {
     console.error('[juyu] search failed:', err && err.message);
     res.status(500).json({ code: 500, message: '查询失败：' + ((err && err.message) || '未知错误') });
+  }
+});
+
+router.post('/domains/check', async (req, res) => {
+  try {
+    const list = Array.isArray(req.body && req.body.domains) ? req.body.domains : [];
+    const domains = list.map((x) => String(x || '').toLowerCase().trim()).filter(Boolean).slice(0, 30);
+    if (!domains.length) return res.status(400).json({ code: 400, message: '请提供域名列表' });
+    const dc = require('../lib/domain-check');
+    const result = await dc.checkMany(domains, 6);
+    const out = {};
+    for (const [d, v] of result.entries()) out[d] = v;
+    res.json({ code: 0, data: { result: out } });
+  } catch (err) {
+    console.error('[domain-check] failed:', err && err.message);
+    res.status(500).json({ code: 500, message: '检测失败：' + ((err && err.message) || '') });
   }
 });
 

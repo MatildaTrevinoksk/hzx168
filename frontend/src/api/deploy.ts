@@ -126,6 +126,18 @@ export interface OnePriceDomain {
   price: number
 }
 
+export interface DomainCheckResult {
+  wechat?: { ok: boolean | null; reason: string }
+  registrar?: { ok: boolean | null; registrar?: string; reason: string }
+  dns?: { ok: boolean | null; ips?: string[]; reason: string }
+}
+
+export async function checkDomains(domains: string[]): Promise<Record<string, DomainCheckResult>> {
+  const { data } = await http.post('/team/domains/check', { domains }, { timeout: 120000 })
+  const payload = unwrap<{ result: Record<string, DomainCheckResult> }>(data)
+  return payload.result || {}
+}
+
 export async function searchOnePriceDomains(params: {
   page?: number
   keyword?: string

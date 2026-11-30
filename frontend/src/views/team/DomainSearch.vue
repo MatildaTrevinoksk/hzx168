@@ -10,6 +10,8 @@ const page = ref(1)
 const pageSize = 50
 const total = ref(0)
 const items = ref<OnePriceDomain[]>([])
+const checking = ref(false)
+const checkMap = ref<Record<string, any>>({})
 
 async function load() {
   loading.value = true
@@ -34,6 +36,37 @@ function changePage(p: number) {
   load()
 }
 
+async function checkCurrentPage() {
+  const domains = items.value.map((x) => x.domain)
+  if (!domains.length) return
+  checking.value = true
+  try {
+    const r = await deployApi.checkDomains(domains)
+    checkMap.value = { ...checkMap.value, ...r }
+    ElMessage.success('检测完成')
+  } catch (e: any) {
+    ElMessage.error(e?.message || '检测失败')
+  } finally {
+    checking.value = false
+  }
+}
+
+function wxLabel(d: string) {
+  const c = checkMap.value[d]
+  if (!c || !c.wechat) return '—'
+  return c.wechat.ok ? '未拦截' : '已拦截'
+}
+function regLabel(d: string) {
+  const c = checkMap.value[d]
+  if (!c || !c.registrar) return '—'
+  return c.registrar.registrar || c.registrar.reason || '—'
+}
+function dnsLabel(d: string) {
+  const c = checkMap.value[d]
+  if (!c || !c.dns) return '—'
+  return c.dns.ok ? '正常' : '无解析'
+}
+
 function openDomain(row: OnePriceDomain) {
   window.open(row.url, '_blank', 'noopener')
 }
@@ -46,7 +79,10 @@ onMounted(load)
     <header class="head">
       <div>
         <h1>一口价域名</h1>
-        <p class="sub">数据来自聚域网（juyu.com）实时列表，价格以对方页面为准</p>
+        <p class="sub">
+          已按规则筛选：<b>.com</b> · <b>到期≥7天</b> · 长度不限 ·
+          注册商/微信/被墙需点「检测本页」逐条核验
+        </p>
       </div>
       <div class="tools">
         <el-input
@@ -58,6 +94,7 @@ onMounted(load)
         />
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="load">刷新</el-button>
+        <el-button :loading="checking" @click="checkCurrentPage">检测本页</el-button>
       </div>
     </header>
 
@@ -80,6 +117,15 @@ onMounted(load)
         </el-table-column>
         <el-table-column label="权重" width="80" prop="weight" />
         <el-table-column label="建站/收录" min-width="280" prop="info" />
+        <el-table-column label="注册商" min-width="160">
+          <template #default="{ row }">{{ regLabel(row.domain) }}</template>
+        </el-table-column>
+        <el-table-column label="微信" width="90">
+          <template #default="{ row }">{{ wxLabel(row.domain) }}</template>
+        </el-table-column>
+        <el-table-column label="解析" width="90">
+          <template #default="{ row }">{{ dnsLabel(row.domain) }}</template>
+        </el-table-column>
         <el-table-column label="卖家" width="110" prop="seller" />
         <el-table-column label="到期" width="120" prop="expireAt" />
       </el-table>
