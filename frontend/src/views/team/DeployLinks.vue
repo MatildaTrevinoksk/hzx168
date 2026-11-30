@@ -262,6 +262,37 @@ function linkLabel(row: DeployLink): string {
   return '部署链接'
 }
 
+/** 绑定一个已存在的 Netlify 站点，之后「覆盖原站点」就覆盖它 */
+async function bindSite(row: DeployLink) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '填 Netlify 站点地址或站点名，例如 https://e7hkda.netlify.app 或 e7hkda',
+      '绑定已有站点',
+      {
+        inputPlaceholder: 'https://xxxx.netlify.app',
+        confirmButtonText: '绑定',
+        cancelButtonText: '取消',
+      },
+    )
+    if (!value || !value.trim()) {
+      ElMessage.warning('请填写站点地址或名称')
+      return
+    }
+    await deployApi.bindNetlifySite(row.id, value.trim())
+    ElMessage.success('已绑定站点')
+    await load()
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    ElMessage.error(errorMessage(error, '绑定失败'))
+  }
+}
+
+/** 下拉菜单统一入口 */
+function onDeployCommand(row: DeployLink, cmd: string) {
+  if (cmd === 'bind') return bindSite(row)
+  return republish(row, cmd as 'reuse' | 'new')
+}
+
 async function republish(row: DeployLink, mode: 'reuse' | 'new') {
   const tip =
     mode === 'new'
@@ -365,12 +396,15 @@ onMounted(load)
         </el-table-column>
         <el-table-column label="操作" width="270" fixed="right">
           <template #default="{ row }">
-            <el-dropdown trigger="click" :teleported="true" @command="(cmd: string) => republish(row, cmd as 'reuse' | 'new')">
+            <el-dropdown trigger="click" :teleported="true" @command="(cmd: string) => onDeployCommand(row, cmd)">
               <el-button type="primary" link>重新部署</el-button>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item command="reuse">覆盖原站点（地址不变）</el-dropdown-item>
+                  <el-dropdown-item command="reuse">
+                    覆盖原站点{{ row.netlifyUrl ? '（' + row.netlifyUrl.replace('https://', '') + '）' : '（还没绑定站点）' }}
+                  </el-dropdown-item>
                   <el-dropdown-item command="new">新建站点（新地址）</el-dropdown-item>
+                  <el-dropdown-item command="bind" divided>绑定已有站点…</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>

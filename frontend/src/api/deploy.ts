@@ -115,6 +115,14 @@ export async function republishDeployLink(
   return unwrap(data)
 }
 
+export async function bindNetlifySite(
+  id: number,
+  site: string,
+): Promise<{ siteId: string; url: string }> {
+  const { data } = await http.post(`/team/deploy-links/${id}/bind-site`, { site })
+  return unwrap(data)
+}
+
 export async function deleteDeployLink(id: number): Promise<void> {
   await http.delete(`/team/deploy-links/${id}`)
 }

@@ -1026,6 +1026,44 @@ async function createLink(teamId, input, actor) {
   return { row: item };
 }
 
+/** 把一条部署链接绑定到 Netlify 上已存在的站点（用于覆盖指定站点） */
+async function bindNetlifySite(teamId, id, siteInput) {
+  const raw = String(siteInput || '').trim();
+  if (!raw) return { error: 400, message: '请填写站点地址或名称' };
+
+  // https://xxx.netlify.app/ → xxx
+  const name = raw
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .replace(/\.netlify\.app$/i, '')
+    .trim();
+  if (!name) return { error: 400, message: '站点名称无法识别' };
+
+  const { rows } = await pool.query(
+    `SELECT id, platform FROM deploy_links WHERE id = $1 AND team_id = $2`,
+    [id, teamId]
+  );
+  if (!rows[0]) return { error: 404, message: '部署链接不存在' };
+  if (rows[0].platform !== 'netlify') return { error: 400, message: '只有 Netlify 链接可以绑定站点' };
+
+  const platform = await getPlatform('netlify');
+  if (!platform || !platform.app_secret) return { error: 400, message: '未配置 Netlify Token' };
+
+  let site;
+  try {
+    site = await netlify.findSite(platform.app_secret, name);
+  } catch (e) {
+    return { error: 400, message: '查询站点失败：' + e.message };
+  }
+  if (!site) return { error: 404, message: '没找到站点 ' + name };
+
+  await pool.query(
+    `UPDATE deploy_links SET netlify_site_id = $1, netlify_url = $2, updated_at = NOW() WHERE id = $3`,
+    [site.id, site.ssl_url || site.url || '', id]
+  );
+  return { row: { siteId: site.id, url: site.ssl_url || site.url || '' } };
+}
+
 async function republishLink(teamId, id, mode) {
   const { rows } = await pool.query(
     `SELECT id, platform FROM deploy_links WHERE id = $1 AND team_id = $2`,
@@ -1391,6 +1429,7 @@ module.exports = {
   publishLinkToQwen,
   publishLinkToNetlify,
   republishLink,
+  bindNetlifySite,
   getSessionForTeam,
   getSessionByTicket,
   sessionPublicView,

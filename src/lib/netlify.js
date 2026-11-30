@@ -159,4 +159,18 @@ function randomSiteName() {
   return name;
 }
 
-module.exports = { deploySite, checkToken, landingHtml, randomSiteName };
+/** 按名字查站点（用于绑定已有站点） */
+async function findSite(token, name) {
+  if (!token) throw new Error('未配置 Netlify Token');
+  const qs = name ? `?name=${encodeURIComponent(name)}` : '';
+  const list = await call(token, `/sites${qs}`);
+  const arr = Array.isArray(list) ? list : [];
+  return (
+    arr.find((s) => s.name === name) ||
+    arr.find((s) => s.default_domain === name) ||
+    arr[0] ||
+    null
+  );
+}
+
+module.exports = { deploySite, checkToken, landingHtml, randomSiteName, findSite };

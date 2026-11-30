@@ -19,6 +19,7 @@ const {
   deleteLink,
   hasGrant,
   republishLink,
+  bindNetlifySite,
 } = require('../lib/deploy');
 
 const router = express.Router();
@@ -172,6 +173,19 @@ router.patch('/deploy-links/:id', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ code: 500, message: '更新部署链接失败' });
+  }
+});
+
+router.post('/deploy-links/:id/bind-site', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ code: 400, message: '参数不正确' });
+  try {
+    const result = await bindNetlifySite(req.teamId, id, req.body && req.body.site);
+    if (result.error) return res.status(result.error).json({ code: result.error, message: result.message });
+    res.json({ code: 0, message: '已绑定站点', data: result.row });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ code: 500, message: '绑定站点失败' });
   }
 });
 
