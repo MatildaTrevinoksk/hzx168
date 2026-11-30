@@ -180,7 +180,7 @@ async function submitCreate() {
     })
     await load()
     createdLink.value = links.value.find((item) => item.id === created.id) || created
-    ElMessage.success('已提交生成，约 1-2 分钟后刷新列表查看千问链接')
+    ElMessage.success('已提交部署，稍后刷新列表查看部署链接')
   } catch (error) {
     ElMessage.error(errorMessage(error, '创建部署链接失败'))
   } finally {
@@ -190,7 +190,7 @@ async function submitCreate() {
 
 async function copyEmbedUrl(url: string, usable = true) {
   if (!url) {
-    ElMessage.warning('千问链接还没生成，请稍后刷新列表')
+    ElMessage.warning('部署链接还没生成，请稍后刷新列表')
     return
   }
   if (!usable) {
@@ -199,14 +199,14 @@ async function copyEmbedUrl(url: string, usable = true) {
   }
   try {
     await copyText(url)
-    ElMessage.success('千问链接已复制')
+    ElMessage.success('部署链接已复制')
   } catch {
     ElMessage.error('复制失败')
   }
 }
 
 async function copyLink(row: DeployLink) {
-  await copyEmbedUrl(row.qwenShareUrl || row.embedUrl, row.usable)
+  await copyEmbedUrl(linkUrl(row), row.usable)
 }
 
 async function toggleLink(row: DeployLink) {
@@ -229,6 +229,18 @@ async function toggleLink(row: DeployLink) {
     if (error === 'cancel' || error === 'close') return
     ElMessage.error(errorMessage(error, `${action}失败`))
   }
+}
+
+/** 各平台的实际部署地址 */
+function linkUrl(row: DeployLink): string {
+  return row.netlifyUrl || row.qwenShareUrl || row.embedUrl || ''
+}
+
+/** 该平台链接的叫法 */
+function linkLabel(row: DeployLink): string {
+  if (row.platform === 'netlify') return 'Netlify 链接'
+  if (row.platform === 'qwen') return '千问链接'
+  return '部署链接'
 }
 
 async function republish(row: DeployLink, mode: 'reuse' | 'new') {
@@ -311,10 +323,10 @@ onMounted(load)
             <div class="url">{{ row.chatUrl }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="千问链接" min-width="260">
+        <el-table-column label="部署链接" min-width="260">
           <template #default="{ row }">
             <div class="link-cell">
-              <span class="url">{{ row.qwenShareUrl || row.embedUrl }}</span>
+              <span class="url">{{ linkUrl(row) }}</span>
               <el-button type="primary" link :disabled="!row.usable" @click="copyLink(row)">复制</el-button>
             </div>
           </template>
@@ -360,7 +372,7 @@ onMounted(load)
           <p>托管账号：{{ row.accountName || '—' }}</p>
           <p>对话入口：{{ row.ownerName }}</p>
           <p class="url">{{ row.chatUrl }}</p>
-          <p class="url">千问链接：{{ row.qwenShareUrl || row.embedUrl }}</p>
+          <p class="url">{{ linkLabel(row) }}：{{ linkUrl(row) }}</p>
           <p v-if="statusReason(row)" class="reason">{{ statusReason(row) }}</p>
           <p class="muted">更新时间：{{ formatTime(row.updatedAt || row.createdAt) }}</p>
           <div class="item-actions">
@@ -383,11 +395,11 @@ onMounted(load)
       @closed="createdLink = null"
     >
       <div v-if="createdLink" class="created-box">
-        <p class="created-lead">已提交生成千问应用，约 1-2 分钟完成。刷新列表即可在「千问链接」处复制地址。</p>
+        <p class="created-lead">已提交部署，Netlify 几秒完成、千问约 1-2 分钟。刷新列表即可在「部署链接」处复制地址。</p>
         <p class="created-name">{{ linkTitle(createdLink) }}</p>
         <div class="created-url">
-          <span class="url">{{ createdLink.qwenShareUrl || createdLink.embedUrl }}</span>
-          <el-button type="primary" @click="copyEmbedUrl(createdLink.qwenShareUrl || createdLink.embedUrl, createdLink.usable)">复制千问链接</el-button>
+          <span class="url">{{ linkUrl(createdLink) }}</span>
+          <el-button type="primary" @click="copyEmbedUrl(linkUrl(createdLink), createdLink.usable)">复制部署链接</el-button>
         </div>
       </div>
       <template v-else>

@@ -397,6 +397,7 @@ export interface DeployLink {
   updatedAt?: string
   /** 千问 CDN 应用地址（生成成功后才有值） */
   qwenShareUrl?: string
+  netlifyUrl?: string
   /** 千问侧会话地址（兼容旧版对话分享） */
   qwenSessionUrl?: string
   /** 发布状态：idle 未发布 / publishing 生成中 / published 已发布 / failed 失败 */
