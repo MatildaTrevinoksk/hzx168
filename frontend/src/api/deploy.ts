@@ -115,6 +115,13 @@ export async function republishDeployLink(
   return unwrap(data)
 }
 
+export interface DomainVerdict {
+  ok: boolean | null
+  reason: string
+  registrar?: string
+  ips?: string[]
+}
+
 export interface OnePriceDomain {
   id: string
   domain: string
@@ -124,6 +131,10 @@ export interface OnePriceDomain {
   seller: string
   expireAt: string
   price: number
+  daysLeft?: number
+  registrar?: DomainVerdict
+  wechat?: DomainVerdict
+  dns?: DomainVerdict
 }
 
 export interface DomainCheckResult {

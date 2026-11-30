@@ -27,12 +27,23 @@ const INTL_REGISTRAR_HINTS = [
 
 // 明确排除的国内注册商
 const CN_REGISTRAR_HINTS = [
+  // 平台/公司名
   'alibaba', 'aliyun', '万网', 'hichina', 'tencent', 'dnspod',
-  'xin net', '新网', 'ename', '易名', '22.cn', 'juming', '聚名',
+  'xin net', '新网', 'ename', '易名', '22.cn', '22net', 'juming', '聚名',
   'west.cn', '西部数码', 'bizcn', '35.com', 'now.cn', 'zzy.cn',
   'juyu', '聚域', 'gname', '广州名扬', 'july name', 'julyname',
-  'juming.com', 'sinoa', 'bizcn', 'dns.com', 'xinnet', 'sanv', 'sanv.net',
-  'zhonghuan', '中环', 'kuaibao', 'ename.net',
+  'sinoa', 'dns.com', 'xinnet', 'sanv', 'zhonghuan', '中环',
+  'kuaibao', 'ename.net', 'iisp', 'todaynic', 'naduler', 'sinoiov',
+  'innovative linkage', '新网互联', 'beijing guokeyun', 'guokeyun',
+  'zhongkehuitong', 'net.cn', 'chinanet', 'cnnic',
+  // 中国公司常见后缀特征
+  'nawang', 'fly-digital', 'flydigital', 'hangzhou aim', 'aiming',
+  'meicheng', 'mingyang', 'huaxin', 'tiantang', 'ai ming', 'anycast',
+  'shenzhen', 'xiamen', 'chengdu', 'hangzhou', 'guangzhou',
+  'nanjing', 'wuhan', 'tianjin', 'chongqing', 'suzhou',
+  'shanghai', 'beijing', 'zhejiang', 'jiangsu', 'guangdong',
+  'fujian', 'shandong', 'henan', 'hunan', 'hubei', 'sichuan',
+  'china telecom', 'china unicom', 'china mobile',
 ];
 
 const WX_UA =
@@ -116,7 +127,18 @@ async function checkRegistrar(domain) {
       const name =
         (reg && reg.vcardArray && reg.vcardArray[1] && (reg.vcardArray[1].find((x) => x[0] === 'fn') || [])[3]) || '';
       const lower = String(name).toLowerCase();
-      const isCn = CN_REGISTRAR_HINTS.some((k) => lower.includes(k));
+      let isCn = CN_REGISTRAR_HINTS.some((k) => lower.includes(k));
+
+      // RDAP 的 adr 字段里可能有国家代码，CN 直接判定
+      try {
+        const vcard = reg && reg.vcardArray && reg.vcardArray[1];
+        if (Array.isArray(vcard)) {
+          const adr = vcard.find((x) => x[0] === 'adr');
+          const parts = adr && Array.isArray(adr[3]) ? adr[3] : [];
+          const country = String(parts[parts.length - 1] || '').trim();
+          if (/^(cn|chn|china|中国)$/i.test(country)) isCn = true;
+        }
+      } catch (_) {}
       const isIntl = INTL_REGISTRAR_HINTS.some((k) => lower.includes(k));
       result = {
         ok: !isCn && Boolean(name),
@@ -137,20 +159,38 @@ async function checkRegistrar(domain) {
   return result;
 }
 
-/** 是否被墙：用国内 DNS 解析，解析不到视为可疑 */
+/** 是否被墙：对比国内/境外 DNS 解析结果 */
 async function checkDns(domain) {
   const hit = cacheGet(domain, 'dns');
   if (hit) return hit;
-  const resolver = new Resolver();
-  resolver.setServers(['223.5.5.5', '119.29.29.29', '114.114.114.114']);
-  let result = { ok: false, ips: [], reason: '无解析' };
+
+  const cnResolver = new Resolver();
+  cnResolver.setServers(['223.5.5.5', '119.29.29.29', '114.114.114.114']);
+  const intlResolver = new Resolver();
+  intlResolver.setServers(['8.8.8.8', '1.1.1.1']);
+
+  let cnIps = [];
+  let intlIps = [];
   try {
-    const ips = await withTimeout(resolver.resolve4(domain), 6000);
-    result = ips && ips.length
-      ? { ok: true, ips, reason: '解析正常 ' + ips[0] }
-      : { ok: false, ips: [], reason: '无 A 记录' };
-  } catch (e) {
-    result = { ok: false, ips: [], reason: '国内 DNS 解析失败：' + (e.code || e.message) };
+    cnIps = await withTimeout(cnResolver.resolve4(domain), 4000);
+  } catch (_) {}
+  try {
+    intlIps = await withTimeout(intlResolver.resolve4(domain), 4000);
+  } catch (_) {}
+
+  let result;
+  if (cnIps.length && intlIps.length) {
+    // 两边都能解析，比对 IP 集合
+    const same = cnIps.some((ip) => intlIps.includes(ip));
+    result = same
+      ? { ok: true, ips: cnIps, reason: '国内外解析一致 ' + cnIps[0] }
+      : { ok: true, ips: cnIps, reason: '国内外 CDN 不同（正常）' };
+  } else if (cnIps.length && !intlIps.length) {
+    result = { ok: false, ips: cnIps, reason: '仅国内可解析，疑似被墙/污染' };
+  } else if (!cnIps.length && intlIps.length) {
+    result = { ok: false, ips: intlIps, reason: '国内解析失败，疑似被墙' };
+  } else {
+    result = { ok: false, ips: [], reason: '无 A 记录（未建站）' };
   }
   cacheSet(domain, 'dns', result);
   return result;
@@ -176,4 +216,23 @@ async function checkMany(domains, concurrency = 6) {
   return out;
 }
 
-module.exports = { checkWeChat, checkRegistrar, checkDns, checkMany, cache };
+/** 只查注册商（RDAP 快，用于列表过滤） */
+async function checkRegistrarMany(domains, concurrency = 15) {
+  const out = new Map();
+  let idx = 0;
+  const workers = Array.from({ length: Math.min(concurrency, domains.length) }, async () => {
+    while (idx < domains.length) {
+      const d = domains[idx];
+      idx += 1;
+      try {
+        out.set(d, await checkRegistrar(d));
+      } catch (e) {
+        out.set(d, { ok: null, registrar: '', reason: '查询失败：' + e.message });
+      }
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+module.exports = { checkWeChat, checkRegistrar, checkDns, checkMany, checkRegistrarMany, cache };

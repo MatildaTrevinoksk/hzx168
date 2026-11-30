@@ -148,64 +148,24 @@ function passBaseRules(item, now = Date.now()) {
 async function listFiltered(opts = {}) {
   const dc = require('./domain-check');
   const want = Math.max(1, Math.min(100, Number(opts.limit) || 50));
-  const startPage = Math.max(1, Number(opts.page) || 1);
-  const out = [];
-  let cursor = startPage;
-  let total = null;
-  const maxPages = 8;  // 最多翻 8 页凑数
+  const pageNo = Math.max(1, Number(opts.page) || 1);
+  const needRegistrar = opts.checkRegistrar !== false;
 
-  for (let i = 0; i < maxPages && out.length < want; i += 1) {
-    const r = await listOnePrice({
-      page: cursor,
-      keyword: opts.keyword,
-      storageState: opts.storageState,
-    });
-    if (total === null) total = r.total;
-    if (!r.items.length) break;
-    for (const it of r.items) {
-      if (out.length >= want) break;
-      if (passBaseRules(it)) out.push(it);
+  const r = await listOnePrice({ page: pageNo, keyword: opts.keyword, storageState: opts.storageState });
+  const batch = r.items.filter((it) => passBaseRules(it));
+
+  if (needRegistrar && batch.length) {
+    const regs = await dc.checkRegistrarMany(batch.map((x) => x.domain), 15);
+    for (const it of batch) {
+      it.registrar = regs.get(it.domain) || { ok: null, registrar: '', reason: '未知' };
     }
-    cursor += 1;
-    if (out.length < want) await new Promise((r) => setTimeout(r, 1200));
-  }
-
-  // 默认不检测（RDAP/微信/DNS 走独立接口），只有显式要求才做
-  if (opts.checkRegistrar === true && out.length) {
-    const regs = await Promise.all(
-      out.map((it) =>
-        dc.checkRegistrar(it.domain).catch(() => ({ ok: null, registrar: '', reason: '查询失败' }))
-      )
-    );
-    const kept = [];
-    out.forEach((it, i) => {
-      it.registrar = regs[i];
-      if (!it.registrar || it.registrar.ok !== false) kept.push(it);
-    });
-    out.length = 0;
-    out.push(...kept);
-  }
-
-  // 第二步：对通过注册商的再查微信 + DNS（并发 10，超时短）
-  if (opts.checkExtras === true && out.length) {
-    const slice = out.slice(0, want);
-    await Promise.all(
-      slice.map(async (it) => {
-        const [wx, dns] = await Promise.all([
-          dc.checkWeChat(it.domain).catch(() => ({ ok: null, reason: '检测失败' })),
-          dc.checkDns(it.domain).catch(() => ({ ok: null, reason: '检测失败' })),
-        ]);
-        it.wechat = wx;
-        it.dns = dns;
-      })
-    );
   }
 
   return {
-    items: out.slice(0, want),
-    total,
-    page: startPage,
-    fetchedPages: cursor - startPage,
+    items: batch.slice(0, want),
+    total: Math.min(r.total || 0, 200),   // 前端最多翻到 200
+    realTotal: r.total || 0,
+    page: pageNo,
     rules: RULES,
   };
 }

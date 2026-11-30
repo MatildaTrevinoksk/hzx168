@@ -160,7 +160,7 @@ router.get('/domains/one-price', async (req, res) => {
 router.post('/domains/check', async (req, res) => {
   try {
     const list = Array.isArray(req.body && req.body.domains) ? req.body.domains : [];
-    const domains = list.map((x) => String(x || '').toLowerCase().trim()).filter(Boolean).slice(0, 30);
+    const domains = list.map((x) => String(x || '').toLowerCase().trim()).filter(Boolean).slice(0, 60);
     if (!domains.length) return res.status(400).json({ code: 400, message: '请提供域名列表' });
     const dc = require('../lib/domain-check');
     const result = await dc.checkMany(domains, 6);

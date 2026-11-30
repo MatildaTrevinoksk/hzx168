@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as deployApi from '@/api/deploy'
 import type { OnePriceDomain } from '@/api/deploy'
@@ -12,6 +12,15 @@ const total = ref(0)
 const items = ref<OnePriceDomain[]>([])
 const checking = ref(false)
 const checkMap = ref<Record<string, any>>({})
+const showAll = ref(false)
+
+/** 默认只显示国际注册商（后端已标记 registrar.ok） */
+const visibleItems = computed(() => {
+  if (showAll.value) return items.value
+  return items.value.filter((it) => !it.registrar || it.registrar.ok !== false)
+})
+
+const hiddenCount = computed(() => items.value.length - visibleItems.value.length)
 
 async function load() {
   loading.value = true
@@ -37,7 +46,7 @@ function changePage(p: number) {
 }
 
 async function checkCurrentPage() {
-  const domains = items.value.map((x) => x.domain)
+  const domains = visibleItems.value.map((x) => x.domain)
   if (!domains.length) return
   checking.value = true
   try {
@@ -71,7 +80,24 @@ function openDomain(row: OnePriceDomain) {
   window.open(row.url, '_blank', 'noopener')
 }
 
-onMounted(load)
+async function autoCheck() {
+  const domains = visibleItems.value.map((x) => x.domain)
+  if (!domains.length) return
+  checking.value = true
+  try {
+    const r = await deployApi.checkDomains(domains)
+    checkMap.value = { ...checkMap.value, ...r }
+  } catch (e: any) {
+    console.warn('自动检测失败', e?.message)
+  } finally {
+    checking.value = false
+  }
+}
+
+onMounted(async () => {
+  await load()
+  await autoCheck()
+})
 </script>
 
 <template>
@@ -95,22 +121,26 @@ onMounted(load)
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="load">刷新</el-button>
         <el-button :loading="checking" @click="checkCurrentPage">检测本页</el-button>
+        <el-switch v-model="showAll" active-text="显示全部" style="margin-left: 8px" />
       </div>
     </header>
 
     <el-card shadow="never" class="panel">
       <div class="toolbar">
-        <span class="muted">共 {{ total.toLocaleString() }} 个一口价域名，当前第 {{ page }} 页</span>
+        <span class="muted">
+          第 {{ page }} 页 · 符合规则 {{ visibleItems.length }} 条
+          <template v-if="hiddenCount > 0">（已隐藏 {{ hiddenCount }} 条国内注册商）</template>
+        </span>
         <span class="muted">每次查询约 10~15 秒</span>
       </div>
 
-      <el-table v-loading="loading" :data="items" empty-text="暂无数据" class="desktop-table">
+      <el-table v-loading="loading" :data="visibleItems" empty-text="暂无符合规则的域名" class="desktop-table" :default-sort="{ prop: 'price', order: 'ascending' }">
         <el-table-column label="域名" min-width="200">
           <template #default="{ row }">
             <el-link type="primary" :underline="false" @click="openDomain(row)">{{ row.domain }}</el-link>
           </template>
         </el-table-column>
-        <el-table-column label="价格" width="110">
+        <el-table-column label="价格" width="110" prop="price" sortable>
           <template #default="{ row }">
             <span class="price">{{ row.price }}<small>元</small></span>
           </template>
@@ -131,8 +161,8 @@ onMounted(load)
       </el-table>
 
       <div class="cards" v-loading="loading">
-        <el-empty v-if="!loading && !items.length" description="暂无数据" />
-        <el-card v-for="row in items" :key="row.id" class="item-card" shadow="never">
+        <el-empty v-if="!loading && !visibleItems.length" description="暂无符合规则的域名" />
+        <el-card v-for="row in visibleItems" :key="row.id" class="item-card" shadow="never">
           <div class="item-top">
             <strong>{{ row.domain }}</strong>
             <span class="price">{{ row.price }}元</span>
@@ -148,7 +178,7 @@ onMounted(load)
           layout="prev, pager, next"
           :current-page="page"
           :page-size="pageSize"
-          :total="Math.min(total, pageSize * 100)"
+          :total="Math.min(total, 200)"
           :pager-count="7"
           @current-change="changePage"
         />
