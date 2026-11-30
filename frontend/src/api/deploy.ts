@@ -115,6 +115,28 @@ export async function republishDeployLink(
   return unwrap(data)
 }
 
+export interface OnePriceDomain {
+  id: string
+  domain: string
+  url: string
+  weight: string
+  info: string
+  seller: string
+  expireAt: string
+  price: number
+}
+
+export async function searchOnePriceDomains(params: {
+  page?: number
+  keyword?: string
+}): Promise<{ items: OnePriceDomain[]; total: number; page: number }> {
+  const { data } = await http.get('/team/domains/one-price', {
+    params: { page: params.page || 1, keyword: params.keyword || '' },
+    timeout: 60000,
+  })
+  return unwrap(data)
+}
+
 export async function bindNetlifySite(
   id: number,
   site: string,

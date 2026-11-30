@@ -22,6 +22,8 @@ const {
   bindNetlifySite,
 } = require('../lib/deploy');
 
+const juyu = require('../lib/juyu');
+
 const router = express.Router();
 
 function actor(req) {
@@ -139,6 +141,18 @@ router.get('/deploy-targets', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ code: 500, message: '获取对话链接失败' });
+  }
+});
+
+router.get('/domains/one-price', async (req, res) => {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const keyword = String(req.query.keyword || '').trim().slice(0, 40);
+    const result = await juyu.listOnePrice({ page, keyword });
+    res.json({ code: 0, data: result });
+  } catch (err) {
+    console.error('[juyu] search failed:', err && err.message);
+    res.status(500).json({ code: 500, message: '查询失败：' + ((err && err.message) || '未知错误') });
   }
 });
 

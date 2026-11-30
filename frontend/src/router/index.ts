@@ -83,6 +83,11 @@ const router = createRouter({
           component: () => import('@/views/team/HostedAccounts.vue'),
         },
         {
+          path: 'one-price',
+          name: 'team-one-price',
+          component: () => import('@/views/team/DomainSearch.vue'),
+        },
+        {
           path: 'deploy-links',
           name: 'team-deploy-links',
           component: () => import('@/views/team/DeployLinks.vue'),
