@@ -145,6 +145,37 @@ async function deleteProduct(id) {
   await pool.query('DELETE FROM domain_products WHERE id = $1', [id]);
 }
 
+/** 批量删除：有订单的跳过，其余删除 */
+async function batchDelete(ids = []) {
+  if (!Array.isArray(ids) || !ids.length) throw new Error('请先勾选域名');
+  const nums = ids.map((x) => Number(x)).filter((x) => Number.isFinite(x));
+  if (!nums.length) throw new Error('域名 ID 不合法');
+
+  const result = { deleted: 0, skipped: 0, details: [] };
+
+  for (const id of nums) {
+    const row = await pool.query('SELECT id, domain FROM domain_products WHERE id = $1', [id]);
+    const product = row.rows[0];
+    if (!product) {
+      result.skipped += 1;
+      result.details.push({ id, reason: '不存在' });
+      continue;
+    }
+    const used = await pool.query(
+      "SELECT COUNT(*)::int AS n FROM domain_orders WHERE product_id = $1 AND status <> 'cancelled'",
+      [id]
+    );
+    if (used.rows[0].n > 0) {
+      result.skipped += 1;
+      result.details.push({ id, domain: product.domain, reason: '已有订单，不能删除（请改为下架）' });
+      continue;
+    }
+    await pool.query('DELETE FROM domain_products WHERE id = $1', [id]);
+    result.deleted += 1;
+  }
+  return result;
+}
+
 /** 查域名是否解析到目标 IP */
 async function resolveOne(domain, expectIp) {
   try {
@@ -509,6 +540,7 @@ module.exports = {
   createProduct,
   updateProduct,
   deleteProduct,
+  batchDelete,
   importProducts,
   batchSetPrice,
   refreshResolve,

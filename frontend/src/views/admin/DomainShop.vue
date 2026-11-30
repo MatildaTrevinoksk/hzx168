@@ -62,6 +62,36 @@ async function runBatch() {
   }
 }
 
+async function batchDeleteProducts() {
+  if (!selected.value.length) return ElMessage.warning('请先勾选域名')
+  const names = selected.value.map((x) => x.domain)
+  try {
+    await ElMessageBox.confirm(
+      `确定删除选中的 ${names.length} 个域名？\n\n${names.slice(0, 10).join('、')}${names.length > 10 ? ' 等' : ''}\n\n已有订单的域名会自动跳过。`,
+      '批量删除',
+      { type: 'warning', confirmButtonText: '确认删除' },
+    )
+  } catch {
+    return
+  }
+  try {
+    const { data } = await (await import('@/api/http')).http.post('/admin/domain-shop/products/batch-delete', {
+      ids: selected.value.map((x) => x.id),
+    })
+    const r = (data && data.data) || {}
+    ElMessage.success(`已删除 ${r.deleted || 0} 个，跳过 ${r.skipped || 0} 个`)
+    if (r.details && r.details.length) {
+      ElMessageBox.alert(
+        r.details.slice(0, 10).map((x: any) => `${x.domain || '#' + x.id} — ${x.reason}`).join('\n'),
+        '跳过的域名',
+      )
+    }
+    await loadProducts()
+  } catch (e: any) {
+    ElMessage.error(e?.message || '删除失败')
+  }
+}
+
 async function refreshResolve() {
   const ids = selected.value.map((x) => x.id)
   try {
@@ -258,6 +288,9 @@ onMounted(() => {
           <el-button @click="importDialog.visible = true">批量导入</el-button>
           <el-button type="warning" plain @click="openBatch">批量改价 ({{ selected.length }})</el-button>
           <el-button plain @click="refreshResolve">校验解析</el-button>
+          <el-button type="danger" plain :disabled="!selected.length" @click="batchDeleteProducts">
+            批量删除 ({{ selected.length }})
+          </el-button>
           <span class="muted">共 {{ total }} 条</span>
         </div>
 

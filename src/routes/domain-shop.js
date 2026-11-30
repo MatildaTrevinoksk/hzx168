@@ -79,6 +79,15 @@ adminRouter.post('/products/refresh-resolve', async (req, res) => {
   }
 });
 
+adminRouter.post('/products/batch-delete', async (req, res) => {
+  try {
+    const r = await shop.batchDelete((req.body || {}).ids || []);
+    res.json({ code: 0, data: r });
+  } catch (e) {
+    res.status(400).json({ code: 400, message: e.message });
+  }
+});
+
 adminRouter.get('/orders', async (req, res) => {
   try {
     const data = await shop.listOrders({
