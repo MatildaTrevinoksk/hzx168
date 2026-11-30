@@ -12,6 +12,7 @@ const router = useRouter()
 const team = useTeamStore()
 const loading = ref(false)
 const links = ref<DeployLink[]>([])
+const platformFilter = ref('all')
 const accounts = ref<HostedAccount[]>([])
 const targets = ref<DeployTarget[]>([])
 const createVisible = ref(false)
@@ -37,6 +38,24 @@ const formRules: FormRules = {
 }
 
 const usableAccounts = computed(() => accounts.value.filter((item) => item.usable))
+
+/** 筛选按钮：全部 + 实际出现过的平台 */
+const filterOptions = computed(() => {
+  const map = new Map<string, string>()
+  for (const item of links.value) {
+    if (item.platform) map.set(item.platform, item.platformName || item.platform)
+  }
+  return [
+    { code: 'all', name: '全部' },
+    ...[...map.entries()].map(([code, name]) => ({ code, name })),
+  ]
+})
+
+/** 按平台筛选后的列表 */
+const filteredLinks = computed(() => {
+  if (platformFilter.value === 'all') return links.value
+  return links.value.filter((item) => item.platform === platformFilter.value)
+})
 
 function formatTime(value?: string | null) {
   if (!value) return '—'
@@ -303,11 +322,18 @@ onMounted(load)
 
     <el-card v-loading="loading" shadow="never" class="panel">
       <div class="toolbar">
-        <span class="muted">共 {{ links.length }} 条</span>
+        <el-radio-group v-model="platformFilter" class="filters">
+          <el-radio-button v-for="item in filterOptions" :key="item.code" :value="item.code">
+            {{ item.name }}
+          </el-radio-button>
+        </el-radio-group>
+        <span class="muted">
+          共 {{ filteredLinks.length }} 条<template v-if="platformFilter !== 'all'"> / {{ links.length }}</template>
+        </span>
         <el-button @click="load">刷新</el-button>
       </div>
 
-      <el-table :data="links" empty-text="暂无部署链接" class="desktop-table">
+      <el-table :data="filteredLinks" empty-text="暂无部署链接" class="desktop-table">
         <el-table-column label="名称" min-width="180">
           <template #default="{ row }">{{ linkTitle(row) }}</template>
         </el-table-column>
@@ -362,8 +388,8 @@ onMounted(load)
       </el-table>
 
       <div class="cards">
-        <el-empty v-if="!loading && !links.length" description="暂无部署链接" />
-        <el-card v-for="row in links" :key="row.id" class="item-card" shadow="never">
+        <el-empty v-if="!loading && !filteredLinks.length" description="暂无部署链接" />
+        <el-card v-for="row in filteredLinks" :key="row.id" class="item-card" shadow="never">
           <div class="item-top">
             <strong>{{ linkTitle(row) }}</strong>
             <el-tag :type="statusType(row)" effect="light" size="small">{{ statusLabel(row) }}</el-tag>
@@ -497,6 +523,7 @@ h2 {
   gap: 8px;
 }
 
+.filters { margin-right: auto; }
 .toolbar {
   justify-content: space-between;
   margin-bottom: 16px;
