@@ -12,6 +12,7 @@ const loading = ref(false)
 const items = ref<SiteWithAgent[]>([])
 
 const STATUS_LABEL: Record<string, string> = {
+  offline: '已停用',
   creating: '建站中',
   active: '运行中',
   failed: '失败',
@@ -49,16 +50,16 @@ async function rebuild(row: SiteWithAgent) {
 async function remove(row: SiteWithAgent) {
   try {
     await ElMessageBox.confirm(
-      `确定删除 ${row.domain} 的站点？Nginx 配置、站点目录和证书都会被清除，且不可恢复。`,
-      '删除站点',
-      { type: 'warning', confirmButtonText: '确认删除' },
+      `确定停用 ${row.domain} 的站点？\n\nNginx 配置、站点目录和证书会被清除；域名记录会保留，之后可以点「重新建站」恢复。`,
+      '停用站点',
+      { type: 'warning', confirmButtonText: '确认停用' },
     )
   } catch {
     return
   }
   try {
     await wallet.deleteSite(row.id)
-    ElMessage.success('已删除')
+    ElMessage.success('已停用，可随时重新建站')
     await load()
   } catch (e: any) {
     ElMessage.error(e?.message || '删除失败')
@@ -77,7 +78,7 @@ onMounted(load)
     <header class="head">
       <div>
         <h1>我的站点</h1>
-        <p class="sub">购买域名后系统自动建站，HTTPS 证书由 Let's Encrypt 签发</p>
+        <p class="sub">购买域名后系统自动建站；停用后域名仍保留在列表，可随时重新建站</p>
       </div>
       <el-button @click="load">刷新</el-button>
     </header>
@@ -101,7 +102,7 @@ onMounted(load)
       </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }">
-          <el-tag size="small" :type="row.status === 'active' ? 'success' : row.status === 'failed' ? 'danger' : 'warning'">
+          <el-tag size="small" :type="row.status === 'active' ? 'success' : row.status === 'failed' ? 'danger' : row.status === 'offline' ? 'info' : 'warning'">
             {{ STATUS_LABEL[row.status] || row.status }}
           </el-tag>
         </template>
@@ -121,9 +122,12 @@ onMounted(load)
       </el-table-column>
       <el-table-column label="操作" width="200" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" @click="openSite(row)">访问</el-button>
-          <el-button size="small" @click="rebuild(row)">重建</el-button>
-          <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
+          <el-button size="small" :disabled="row.status === 'offline'" @click="openSite(row)">访问</el-button>
+          <el-button size="small" type="primary" @click="rebuild(row)">
+            {{ row.status === 'offline' ? '重新建站' : '重建' }}
+          </el-button>
+          <el-button v-if="row.status !== 'offline'" size="small" type="danger" @click="remove(row)">停用</el-button>
+          <el-button v-else size="small" disabled plain>已停用</el-button>
         </template>
       </el-table-column>
     </el-table>

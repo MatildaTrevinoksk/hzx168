@@ -315,7 +315,11 @@ async function destroy(siteId) {
     await nginxReload();
   } catch (_) {}
 
-  await pool.query('UPDATE user_sites SET status = $1, updated_at = now() WHERE id = $2', ['deleted', siteId]);
+  // 只停用，不删记录：域名保留在「我的站点」，之后可以重新建站
+  await pool.query(
+    "UPDATE user_sites SET status = 'offline', ssl_status = 'none', site_dir = '', nginx_conf = '', updated_at = now() WHERE id = $1",
+    [siteId]
+  );
   return { ok: true };
 }
 
@@ -325,7 +329,7 @@ async function listByUser(userId) {
        FROM user_sites s
        LEFT JOIN agents a ON a.chat_slug = s.chat_slug AND a.team_id = s.user_id
       WHERE s.user_id = $1 AND s.status <> $2
-      ORDER BY s.id DESC`,
+      ORDER BY (s.status = 'offline'), s.id DESC`,
     [userId, 'deleted']
   );
   return r.rows;
