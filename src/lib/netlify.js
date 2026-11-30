@@ -87,6 +87,16 @@ async function deploySite({ token, chatUrl, title, siteName }) {
     body,
   });
 
+  // Pro/Enterprise 团队默认开启 SSO 登录保护，站点会返回 401
+  // 这里建完站立刻关掉，保证落地页公开可访问
+  await call(token, `/sites/${site.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sso_login: false, password: null }),
+  }).catch((e) => {
+    console.warn('[netlify] 关闭站点访问保护失败:', e.message);
+  });
+
   const deploy = await call(token, `/sites/${site.id}/deploys`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/zip' },
