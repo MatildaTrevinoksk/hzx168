@@ -107,6 +107,14 @@ export async function updateDeployLink(
   return unwrap<DeployLink>(data)
 }
 
+export async function republishDeployLink(
+  id: number,
+  mode: 'reuse' | 'new' = 'reuse',
+): Promise<{ mode: string }> {
+  const { data } = await http.post(`/team/deploy-links/${id}/republish`, { mode })
+  return unwrap(data)
+}
+
 export async function deleteDeployLink(id: number): Promise<void> {
   await http.delete(`/team/deploy-links/${id}`)
 }

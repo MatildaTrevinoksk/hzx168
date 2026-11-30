@@ -231,6 +231,29 @@ async function toggleLink(row: DeployLink) {
   }
 }
 
+async function republish(row: DeployLink, mode: 'reuse' | 'new') {
+  const tip =
+    mode === 'new'
+      ? '会新建一个 Netlify 站点（地址是新的，旧地址继续可用）'
+      : '会覆盖原站点（地址不变，只更新页面内容）'
+  try {
+    await ElMessageBox.confirm(`确定重新部署「${linkTitle(row)}」？${tip}`, '重新部署', {
+      type: 'warning',
+      confirmButtonText: '开始部署',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  try {
+    await deployApi.republishDeployLink(row.id, mode)
+    ElMessage.success('已开始部署，几秒后刷新查看')
+    await load()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '重新部署失败'))
+  }
+}
+
 async function removeLink(row: DeployLink) {
   try {
     await ElMessageBox.confirm(
@@ -302,8 +325,17 @@ onMounted(load)
             <div v-if="statusReason(row)" class="reason">{{ statusReason(row) }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="160" fixed="right">
+        <el-table-column label="操作" width="230" fixed="right">
           <template #default="{ row }">
+            <el-dropdown trigger="click" @command="(cmd: string) => republish(row, cmd as 'reuse' | 'new')">
+              <el-button type="primary" link>重部署</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="reuse">覆盖原站点（地址不变）</el-dropdown-item>
+                  <el-dropdown-item command="new">新建站点（新地址）</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
             <el-button
               v-if="row.status !== 'revoked'"
               :type="row.status === 'published' ? 'warning' : 'success'"
@@ -333,6 +365,7 @@ onMounted(load)
           <p class="muted">更新时间：{{ formatTime(row.updatedAt || row.createdAt) }}</p>
           <div class="item-actions">
             <el-button type="primary" plain :disabled="!row.usable" @click="copyLink(row)">复制</el-button>
+            <el-button @click="republish(row, 'reuse')">重部署</el-button>
             <el-button v-if="row.status !== 'revoked'" @click="toggleLink(row)">
               {{ row.status === 'published' ? '关闭' : '启用' }}
             </el-button>

@@ -923,7 +923,7 @@ async function publishLinkToQwen(linkId) {
   }
 }
 
-async function publishLinkToNetlify(linkId) {
+async function publishLinkToNetlify(linkId, options = {}) {
   const { rows } = await pool.query(`SELECT * FROM deploy_links WHERE id = $1`, [linkId]);
   const row = rows[0];
   if (!row) throw new Error('部署链接不存在');
@@ -940,10 +940,23 @@ async function publishLinkToNetlify(linkId) {
   );
 
   try {
+    // mode='new' 强制建新站点；默认复用已有站点（URL 不变，只更新内容）
+    const reuseSiteId = options.mode === 'new' ? '' : row.netlify_site_id || '';
+    let siteName = '';
+    if (!reuseSiteId) {
+      const extra = (platform && platform.extra) || {};
+      const prefixes = Array.isArray(extra.sitePrefixes) && extra.sitePrefixes.length
+        ? extra.sitePrefixes
+        : ['hzx'];
+      const prefix = prefixes[Math.floor(Math.random() * prefixes.length)];
+      siteName = netlify.randomSiteName(prefix);
+    }
     const result = await netlify.deploySite({
       token,
       chatUrl: row.chat_url,
       title: row.title || '在线咨询',
+      siteId: reuseSiteId,
+      siteName,
     });
     await pool.query(
       `UPDATE deploy_links
@@ -1017,6 +1030,28 @@ async function createLink(teamId, input, actor) {
   }
 
   return { row: item };
+}
+
+async function republishLink(teamId, id, mode) {
+  const { rows } = await pool.query(
+    `SELECT id, platform FROM deploy_links WHERE id = $1 AND team_id = $2`,
+    [id, teamId]
+  );
+  const row = rows[0];
+  if (!row) return { error: 404, message: '部署链接不存在' };
+  if (row.platform !== 'netlify' && row.platform !== 'qwen') {
+    return { error: 400, message: '该平台不支持重新部署' };
+  }
+  if (row.platform === 'netlify') {
+    publishLinkToNetlify(id, { mode }).catch((err) => {
+      console.error('[deploy] netlify republish failed link=' + id + ':', err && err.message);
+    });
+  } else {
+    publishLinkToQwen(id).catch((err) => {
+      console.error('[deploy] qwen republish failed link=' + id + ':', err && err.message);
+    });
+  }
+  return { row: { id } };
 }
 
 async function updateLink(teamId, id, input) {
@@ -1361,6 +1396,7 @@ module.exports = {
   startSessionSync,
   publishLinkToQwen,
   publishLinkToNetlify,
+  republishLink,
   getSessionForTeam,
   getSessionByTicket,
   sessionPublicView,

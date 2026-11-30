@@ -70,7 +70,7 @@ async function call(token, path, options = {}) {
  * @param {string} [p.siteName] 站点名（可选，重复会失败，建议留空）
  * @returns {Promise<{siteId:string,url:string,deployId:string}>}
  */
-async function deploySite({ token, chatUrl, title, siteName }) {
+async function deploySite({ token, chatUrl, title, siteName, siteId }) {
   if (!token) throw new Error('未配置 Netlify Token');
   if (!chatUrl) throw new Error('缺少跳转目标');
 
@@ -84,15 +84,22 @@ async function deploySite({ token, chatUrl, title, siteName }) {
   zip.file('404.html', html);
   const buf = await zip.generateAsync({ type: 'nodebuffer' });
 
-  const body = siteName ? JSON.stringify({ name: siteName }) : '{}';
-  const site = await call(token, '/sites', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body,
-  });
+  let site;
+  if (siteId) {
+    // 复用已有站点：URL 不变，只是重新部署内容
+    site = await call(token, `/sites/${siteId}`);
+  } else {
+    const payload = {};
+    if (siteName) payload.name = siteName;
+    site = await call(token, '/sites', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  }
 
   // Pro/Enterprise 团队默认开启 SSO 登录保护，站点会返回 401
-  // 这里建完站立刻关掉，保证落地页公开可访问
+  // 每次部署前确保关闭，保证落地页公开可访问
   await call(token, `/sites/${site.id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -127,4 +134,14 @@ async function checkToken(token) {
   }
 }
 
-module.exports = { deploySite, checkToken, landingHtml };
+function randomSiteName(prefix) {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  let tail = '';
+  for (let i = 0; i < 6; i += 1) {
+    tail += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  const p = String(prefix || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
+  return p ? `${p}-${tail}` : '';
+}
+
+module.exports = { deploySite, checkToken, landingHtml, randomSiteName };

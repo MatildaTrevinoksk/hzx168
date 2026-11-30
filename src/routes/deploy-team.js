@@ -18,6 +18,7 @@ const {
   updateLink,
   deleteLink,
   hasGrant,
+  republishLink,
 } = require('../lib/deploy');
 
 const router = express.Router();
@@ -171,6 +172,20 @@ router.patch('/deploy-links/:id', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ code: 500, message: '更新部署链接失败' });
+  }
+});
+
+router.post('/deploy-links/:id/republish', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ code: 400, message: '参数不正确' });
+  const mode = req.body && req.body.mode === 'new' ? 'new' : 'reuse';
+  try {
+    const result = await republishLink(req.teamId, id, mode);
+    if (result.error) return res.status(result.error).json({ code: result.error, message: result.message });
+    res.json({ code: 0, message: '已开始重新部署', data: { mode } });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ code: 500, message: '重新部署失败' });
   }
 });
 
