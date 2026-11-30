@@ -708,11 +708,10 @@ async function getChannelBySlug(chatSlug, req) {
   const allowed = new Set([domain, ...siteRes.rows.map((r) => r.domain)].filter(Boolean));
   agent.chat_domain = domain || (siteRes.rows[0] && siteRes.rows[0].domain) || '';
 
-  if (allowed.size) {
-    // 有域名绑定：只允许从这些域名访问
-    if (host && !allowed.has(host)) return null;
-  } else if (host && !isMainHost(host)) {
-    return null;
+  // 主站（hzx168.cc）永远放行；自定义域名才需要匹配绑定关系
+  if (host && !isMainHost(host)) {
+    if (allowed.size && !allowed.has(host)) return null;
+    if (!allowed.size) return null;
   }
   return { ownerType: 'agent', owner: agent, teamId: agent.team_id, profile: agentPublicProfile(agent) };
 }
