@@ -47,84 +47,121 @@ async function checkResolve(domain, expectIp) {
   }
 }
 
-/** 生成站点首页 */
-function buildIndexHtml({ domain, mode, embedUrl }) {
-  if (mode === 'standalone') {
-    // 独立模式：直接跳客服页
-    return `<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${domain}</title>
-<meta http-equiv="refresh" content="0;url=${embedUrl}">
-<script>location.replace(${JSON.stringify(embedUrl)});</script>
-<style>body{margin:0;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;color:#666}</style>
-</head>
-<body>正在进入…</body>
-</html>`;
+/**
+ * 生成站点首页：加载同一个 SPA，但把路径改写成 /c/{slug}。
+ * 效果：浏览器地址栏始终是客户自己的域名，页面直接渲染客服会话（不跳转、不套 iframe）。
+ */
+function buildIndexHtml({ domain, mode, embedUrl, chatSlug }) {
+  const slug = chatSlug || String(embedUrl || '').split('/c/')[1] || '';
+  const mainHtml = '/var/www/huazhixiao/index.html';
+
+  let base = '';
+  try {
+    base = fs.readFileSync(mainHtml, 'utf8');
+  } catch (_) {
+    base = '';
   }
-  // 内嵌模式
-  return `<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${domain}</title>
-<style>
-html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#fff}
-iframe{border:0;width:100%;height:100%;display:block}
-</style>
-</head>
-<body>
-<iframe src="${embedUrl}" allow="clipboard-write; microphone; camera" referrerpolicy="no-referrer-when-downgrade"></iframe>
-</body>
-</html>`;
+  if (!base) {
+    base = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>' + domain +
+      '</title></head><body><div id="app"></div></body></html>';
+  }
+
+  const inject = [
+    '<script>',
+    '(function(){',
+    '  var SLUG = ' + JSON.stringify(slug) + ';',
+    '  document.title = "在线客服";',
+    '  var p = location.pathname;',
+    '  if (p === "/" || p === "" || p === "/c" || p === "/c/") {',
+    '    try { history.replaceState(null, "", "/c/" + SLUG); } catch (e) {}',
+    '  }',
+    '})();',
+    '</script>',
+  ].join('\n');
+
+  return base.replace('</head>', inject + '\n</head>');
 }
 
 function nginxConf({ domain, siteDir, withSsl, withWww = false }) {
   const names = withWww ? `${domain} www.${domain}` : domain;
-  const head = `server {
-    listen 80;
-    server_name ${names};
-    root ${siteDir};
-    index index.html;
 
-    location /.well-known/acme-challenge/ {
-        root ${ACME_WEBROOT};
-        default_type "text/plain";
-    }
+  const proxyHeaders = [
+    '        proxy_set_header Host $host;',
+    '        proxy_set_header X-Real-IP $remote_addr;',
+    '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;',
+    '        proxy_set_header X-Forwarded-Proto $scheme;',
+    '        proxy_http_version 1.1;',
+    '        proxy_set_header Upgrade $http_upgrade;',
+    '        proxy_set_header Connection "upgrade";',
+  ].join('\n');
 
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
-}`;
-  if (!withSsl) return head + '\n';
+  const body = [
+    '',
+    '    root ' + siteDir + ';',
+    '    index index.html;',
+    '',
+    '    location /assets/ {',
+    '        alias /var/www/huazhixiao/assets/;',
+    '        expires 7d;',
+    '        access_log off;',
+    '    }',
+    '    location = /favicon.svg { alias /var/www/huazhixiao/favicon.svg; }',
+    '    location = /icons.svg  { alias /var/www/huazhixiao/icons.svg; }',
+    '',
+    '    location /api/ {',
+    '        proxy_pass http://127.0.0.1:3000;',
+    proxyHeaders,
+    '    }',
+    '',
+    '    location /ws {',
+    '        proxy_pass http://127.0.0.1:3000;',
+    proxyHeaders,
+    '    }',
+    '',
+    '    location / {',
+    '        try_files $uri /index.html;',
+    '    }',
+    '',
+  ].join('\n');
 
-  return head + `
+  const acme = [
+    '    location /.well-known/acme-challenge/ {',
+    '        root ' + ACME_WEBROOT + ';',
+    '        default_type "text/plain";',
+    '    }',
+  ].join('\n');
 
-server {
-    listen 443 ssl http2;
-    server_name ${names};
-    root ${siteDir};
-    index index.html;
+  if (!withSsl) {
+    return 'server {\n    listen 80;\n    server_name ' + names + ';\n\n' + acme + '\n' + body + '}\n';
+  }
 
-    ssl_certificate     /etc/letsencrypt/live/${domain}/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/${domain}/privkey.pem;
-    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_ciphers HIGH:!aNULL:!MD5;
-    ssl_session_cache shared:SSL:10m;
-
-    add_header Strict-Transport-Security "max-age=31536000" always;
-
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
+  return [
+    'server {',
+    '    listen 80;',
+    '    server_name ' + names + ';',
+    '',
+    acme,
+    '',
+    '    location / {',
+    '        return 301 https://$host$request_uri;',
+    '    }',
+    '}',
+    '',
+    'server {',
+    '    listen 443 ssl http2;',
+    '    server_name ' + names + ';',
+    body,
+    '    ssl_certificate     /etc/letsencrypt/live/' + domain + '/fullchain.pem;',
+    '    ssl_certificate_key /etc/letsencrypt/live/' + domain + '/privkey.pem;',
+    '    ssl_protocols TLSv1.2 TLSv1.3;',
+    '    ssl_ciphers HIGH:!aNULL:!MD5;',
+    '    ssl_session_cache shared:SSL:10m;',
+    '    add_header Strict-Transport-Security "max-age=31536000" always;',
+    '}',
+    '',
+  ].join('\n');
 }
-`;
-}
 
-/** 用 certbot 签证书（webroot） */
 async function issueCert(domain, email, opts = {}) {
   // www 只有在这种情况才一起签：显式要求，或者 www 确实解析到本机
   const args = [
@@ -199,7 +236,7 @@ async function provision(siteId) {
     // 2) 目录 + 首页
     fs.mkdirSync(siteDir, { recursive: true });
     fs.writeFileSync(path.join(siteDir, 'index.html'), buildIndexHtml({
-      domain, mode: site.mode, embedUrl: site.embed_url,
+      domain, mode: site.mode, embedUrl: site.embed_url, chatSlug: site.chat_slug,
     }), 'utf8');
 
     // 3) 先写 80 配置（www 是否包含，取决于解析）
