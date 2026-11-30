@@ -9,6 +9,9 @@ export interface DomainProduct {
   intro: string
   tags: string
   status: 'on_sale' | 'reserved' | 'sold' | 'offline'
+  site_mode?: string
+  resolved_ip?: string
+  resolved_at?: string | null
   sort_weight: number
   created_at: string
   updated_at: string
@@ -74,12 +77,13 @@ export async function adminDeleteProduct(id: number): Promise<void> {
   unwrap(data)
 }
 
-export async function adminImportProducts(text: string): Promise<{
+export async function adminImportProducts(text: string, checkDns = true): Promise<{
   inserted: number
   skipped: number
+  unresolved?: number
   errors: { line: string; reason: string }[]
 }> {
-  const { data } = await http.post('/admin/domain-shop/products/import', { text })
+  const { data } = await http.post('/admin/domain-shop/products/import', { text, checkDns })
   return unwrap(data)
 }
 
@@ -123,6 +127,8 @@ export async function placeDomainOrder(body: {
   productId: number
   contact?: string
   remark?: string
+  siteMode?: string
+  embedUrl?: string
 }): Promise<{ order: DomainOrder; product: DomainProduct }> {
   const { data } = await http.post('/team/domain-shop/orders', body)
   return unwrap(data)

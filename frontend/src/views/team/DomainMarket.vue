@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as api from '@/api/domain-shop'
+import * as wallet from '@/api/wallet'
 import type { DomainOrder, DomainProduct } from '@/api/domain-shop'
 
 const tab = ref<'market' | 'orders'>('market')
@@ -13,12 +14,22 @@ const page = ref(1)
 const pageSize = 24
 const q = ref('')
 const overview = ref<any>(null)
+const myBalance = ref(0)
 
 const ORDER_LABEL: Record<string, string> = {
   pending: '待付款',
   paid: '已付款',
   delivered: '已交付',
   cancelled: '已取消',
+}
+
+async function loadBalance() {
+  try {
+    const b = await wallet.fetchWalletBalance()
+    myBalance.value = Number(b.usdt)
+  } catch {
+    myBalance.value = 0
+  }
 }
 
 async function loadOverview() {
@@ -48,6 +59,7 @@ const buy = reactive({
   product: null as DomainProduct | null,
   contact: '',
   remark: '',
+  siteMode: 'embed' as 'embed' | 'standalone',
   submitting: false,
 })
 
@@ -55,6 +67,7 @@ function openBuy(p: DomainProduct) {
   buy.product = p
   buy.contact = ''
   buy.remark = ''
+  buy.siteMode = (p.site_mode === 'standalone' ? 'standalone' : 'embed')
   buy.visible = true
 }
 
@@ -67,6 +80,7 @@ async function confirmBuy() {
       productId: buy.product.id,
       contact: buy.contact.trim(),
       remark: buy.remark.trim(),
+      siteMode: buy.siteMode,
     })
     buy.visible = false
     ElMessage.success(`下单成功，订单号 ${r.order.order_no}`)
@@ -102,6 +116,7 @@ function copyOrderNo(no: string) {
 }
 
 onMounted(() => {
+  loadBalance()
   loadOverview()
   loadProducts()
   loadOrders()
@@ -114,6 +129,11 @@ onMounted(() => {
       <div>
         <h1>域名商城</h1>
         <p class="sub">选好域名下单，我们会联系你完成付款和过户</p>
+      </div>
+      <div class="bal-tip">
+        <span class="muted">我的余额</span>
+        <strong :class="myBalance > 0 ? 'ok' : ''">{{ myBalance.toFixed(2) }} U</strong>
+        <el-button size="small" text type="primary" @click="$router.push('/home/wallet')">去充值</el-button>
       </div>
       <div class="stats" v-if="overview">
         <div class="stat">
@@ -196,6 +216,12 @@ onMounted(() => {
         <div class="buy-row"><span>价格</span><strong class="price">{{ Number(buy.product.price).toFixed(2) }} 元</strong></div>
       </div>
       <el-form label-width="76px" style="margin-top: 14px">
+        <el-form-item label="建站模式">
+          <el-radio-group v-model="buy.siteMode">
+            <el-radio value="embed">内嵌客服（iframe）</el-radio>
+            <el-radio value="standalone">独立跳转</el-radio>
+          </el-radio-group>
+        </el-form-item>
         <el-form-item label="联系方式">
           <el-input v-model="buy.contact" placeholder="邮箱 / TG / 微信，方便交付" />
         </el-form-item>
@@ -203,7 +229,10 @@ onMounted(() => {
           <el-input v-model="buy.remark" type="textarea" :rows="2" placeholder="选填" />
         </el-form-item>
       </el-form>
-      <p class="muted">下单后域名会被锁定，管理员确认收款后完成交付。</p>
+      <p class="muted" v-if="buy.product && myBalance < Number(buy.product.price)">
+        <span class="warn">余额不足，需要 {{ Number(buy.product.price).toFixed(2) }} U，当前 {{ myBalance.toFixed(2) }} U</span>
+      </p>
+      <p class="muted" v-else>下单后立即扣余额并自动建站，证书签发约需 1-2 分钟。</p>
       <template #footer>
         <el-button @click="buy.visible = false">取消</el-button>
         <el-button type="primary" :loading="buy.submitting" @click="confirmBuy">提交订单</el-button>
@@ -218,6 +247,10 @@ onMounted(() => {
 h1 { font-size: 18px; margin: 0 0 6px; }
 .sub { margin: 0; color: #6b7c7c; font-size: 13px; }
 .stats { display: flex; gap: 22px; }
+.bal-tip { display: flex; align-items: center; gap: 8px; }
+.bal-tip strong { font-size: 16px; color: #1f2d3d; }
+.bal-tip strong.ok { color: #2aa76a; }
+.warn { color: #e2483d; }
 .stat { display: flex; flex-direction: column; align-items: center; }
 .stat .n { font-size: 20px; font-weight: 600; color: #1f2d3d; }
 .stat .l { font-size: 12px; color: #8a97a6; }

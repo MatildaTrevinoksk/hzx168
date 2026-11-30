@@ -98,6 +98,16 @@ const router = createRouter({
           component: () => import('@/views/team/DomainMarket.vue'),
         },
         {
+          path: 'wallet',
+          name: 'team-wallet',
+          component: () => import('@/views/team/Wallet.vue'),
+        },
+        {
+          path: 'my-sites',
+          name: 'team-my-sites',
+          component: () => import('@/views/team/MySites.vue'),
+        },
+        {
           path: 'settings',
           name: 'team-settings',
           component: () => import('@/views/team/TeamSettings.vue'),

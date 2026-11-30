@@ -21,7 +21,64 @@ const dialog = reactive({
   form: { domain: '', price: 0, title: '', tags: '', intro: '', status: 'on_sale' as string, sortWeight: 0 },
 })
 
-const importDialog = reactive({ visible: false, text: '' })
+const selected = ref<DomainProduct[]>([])
+
+const importDialog = reactive({ visible: false, text: '', checkDns: true })
+
+const batchDialog = reactive({
+  visible: false,
+  mode: 'fixed' as 'fixed' | 'percent',
+  price: 66,
+  percent: 20,
+  running: false,
+})
+
+function onSelectionChange(rows: DomainProduct[]) {
+  selected.value = rows
+}
+
+function openBatch() {
+  if (!selected.value.length) return ElMessage.warning('请先勾选域名')
+  batchDialog.visible = true
+}
+
+async function runBatch() {
+  if (!selected.value.length) return
+  batchDialog.running = true
+  try {
+    const ids = selected.value.map((x) => x.id)
+    const payload: any = { ids }
+    if (batchDialog.mode === 'fixed') payload.price = batchDialog.price
+    else payload.percent = batchDialog.percent
+    const { data } = await (await import('@/api/http')).http.post('/admin/domain-shop/products/batch-price', payload)
+    const r = (data && data.data) || {}
+    ElMessage.success(`已更新 ${r.updated || 0} 个域名`)
+    batchDialog.visible = false
+    await loadProducts()
+  } catch (e: any) {
+    ElMessage.error(e?.message || '批量改价失败')
+  } finally {
+    batchDialog.running = false
+  }
+}
+
+async function refreshResolve() {
+  const ids = selected.value.map((x) => x.id)
+  try {
+    const { data } = await (await import('@/api/http')).http.post('/admin/domain-shop/products/refresh-resolve', { ids })
+    const r = (data && data.data) || {}
+    ElMessage.success(`校验完成：${r.resolved}/${r.total} 已解析`)
+    if (r.details && r.details.length) {
+      ElMessageBox.alert(
+        r.details.slice(0, 8).map((x: any) => `${x.domain} — ${(x.ips || []).join(',') || x.error || '无解析'}`).join('\n'),
+        '未解析到本机的域名',
+      )
+    }
+    await loadProducts()
+  } catch (e: any) {
+    ElMessage.error(e?.message || '校验失败')
+  }
+}
 
 const STATUS_LABEL: Record<string, string> = {
   on_sale: '在售',
@@ -119,8 +176,8 @@ async function remove(row: DomainProduct) {
 async function doImport() {
   if (!importDialog.text.trim()) return ElMessage.warning('请粘贴内容')
   try {
-    const r = await api.adminImportProducts(importDialog.text)
-    ElMessage.success(`导入 ${r.inserted} 条，跳过 ${r.skipped} 条`)
+    const r = await api.adminImportProducts(importDialog.text, importDialog.checkDns)
+    ElMessage.success(`导入 ${r.inserted} 条，跳过 ${r.skipped} 条（其中未解析 ${r.unresolved || 0} 条）`)
     if (r.errors.length) {
       ElMessageBox.alert(r.errors.slice(0, 10).map((x) => `${x.line} — ${x.reason}`).join('\n'), '部分失败')
     }
@@ -197,10 +254,13 @@ onMounted(() => {
           <el-button type="primary" @click="loadProducts">查询</el-button>
           <el-button @click="openCreate">新增域名</el-button>
           <el-button @click="importDialog.visible = true">批量导入</el-button>
+          <el-button type="warning" plain @click="openBatch">批量改价 ({{ selected.length }})</el-button>
+          <el-button plain @click="refreshResolve">校验解析</el-button>
           <span class="muted">共 {{ total }} 条</span>
         </div>
 
-        <el-table v-loading="loading" :data="items" empty-text="还没有域名，先新增或批量导入">
+        <el-table v-loading="loading" :data="items" empty-text="还没有域名，先新增或批量导入" @selection-change="onSelectionChange">
+          <el-table-column type="selection" width="46" />
           <el-table-column label="域名" min-width="180" prop="domain" />
           <el-table-column label="价格" width="110">
             <template #default="{ row }">
@@ -212,6 +272,12 @@ onMounted(() => {
               <el-tag :type="row.status === 'on_sale' ? 'success' : row.status === 'sold' ? 'info' : 'warning'" size="small">
                 {{ STATUS_LABEL[row.status] || row.status }}
               </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="解析" width="120">
+            <template #default="{ row }">
+              <el-tag v-if="row.resolved_ip" size="small" type="success">已解析</el-tag>
+              <el-tag v-else size="small" type="info">未校验</el-tag>
             </template>
           </el-table-column>
           <el-table-column label="标题" min-width="140" prop="title" />
@@ -308,8 +374,32 @@ onMounted(() => {
       </template>
     </el-dialog>
 
+    <el-dialog v-model="batchDialog.visible" title="批量改价" width="440px">
+      <p class="muted">已选 {{ selected.length }} 个域名</p>
+      <el-radio-group v-model="batchDialog.mode" style="margin-bottom: 14px">
+        <el-radio value="fixed">统一价格</el-radio>
+        <el-radio value="percent">按现价调整</el-radio>
+      </el-radio-group>
+      <el-form label-width="90px">
+        <el-form-item v-if="batchDialog.mode === 'fixed'" label="价格">
+          <el-input-number v-model="batchDialog.price" :min="0" :precision="2" style="width: 100%" />
+        </el-form-item>
+        <el-form-item v-else label="调整比例">
+          <el-input-number v-model="batchDialog.percent" :min="-90" :max="1000" style="width: 100%" />
+          <span class="muted">%（正数加价，负数降价）</span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="batchDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="batchDialog.running" @click="runBatch">应用</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="importDialog.visible" title="批量导入" width="560px">
       <p class="muted">每行一个：<code>域名,价格,标题</code>（标题可省）</p>
+      <el-checkbox v-model="importDialog.checkDns" style="margin-bottom: 8px">
+        导入前校验域名是否已解析到服务器（未解析的跳过）
+      </el-checkbox>
       <el-input v-model="importDialog.text" type="textarea" :rows="10" placeholder="example.com,199,好记短域名&#10;demo.cn,88" />
       <template #footer>
         <el-button @click="importDialog.visible = false">取消</el-button>
