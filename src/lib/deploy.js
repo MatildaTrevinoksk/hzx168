@@ -1034,6 +1034,17 @@ async function deleteLink(teamId, id) {
   return rows[0] || null;
 }
 
+async function deleteLinks(teamId, ids) {
+  if (!Array.isArray(ids) || !ids.length) return 0;
+  const clean = ids.map((x) => Number(x)).filter((x) => Number.isInteger(x));
+  if (!clean.length) return 0;
+  const { rowCount } = await pool.query(
+    `DELETE FROM deploy_links WHERE team_id = $1 AND id = ANY($2::int[])`,
+    [teamId, clean]
+  );
+  return rowCount;
+}
+
 async function resolvePublicLink(publicId) {
   const { rows } = await pool.query(
     `SELECT l.*, a.status AS account_status, a.platform AS account_platform
@@ -1313,6 +1324,7 @@ module.exports = {
   createLink,
   updateLink,
   deleteLink,
+  deleteLinks,
   resolvePublicLink,
   allowEmbed,
   renderMessagePage,

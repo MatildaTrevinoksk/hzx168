@@ -17,6 +17,7 @@ const {
   createLink,
   updateLink,
   deleteLink,
+  deleteLinks,
   hasGrant,
 } = require('../lib/deploy');
 
@@ -171,6 +172,17 @@ router.patch('/deploy-links/:id', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ code: 500, message: '更新部署链接失败' });
+  }
+});
+
+router.delete('/deploy-links', async (req, res) => {
+  try {
+    const ids = (req.body && req.body.ids) || [];
+    const n = await deleteLinks(req.teamId, ids);
+    res.json({ code: 0, message: `已删除 ${n} 条`, data: { deleted: n } });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ code: 500, message: '批量删除失败' });
   }
 });
 
