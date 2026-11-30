@@ -83,11 +83,6 @@ const router = createRouter({
           component: () => import('@/views/team/HostedAccounts.vue'),
         },
         {
-          path: 'one-price',
-          name: 'team-one-price',
-          component: () => import('@/views/team/DomainSearch.vue'),
-        },
-        {
           path: 'deploy-links',
           name: 'team-deploy-links',
           component: () => import('@/views/team/DeployLinks.vue'),
@@ -96,6 +91,11 @@ const router = createRouter({
           path: 'portal',
           name: 'team-portal',
           component: () => import('@/views/team/PortalDeploy.vue'),
+        },
+        {
+          path: 'market',
+          name: 'team-market',
+          component: () => import('@/views/team/DomainMarket.vue'),
         },
         {
           path: 'settings',
@@ -130,6 +130,12 @@ const router = createRouter({
           path: 'portal',
           name: 'admin-portal',
           component: () => import('@/views/admin/PortalGrants.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'domain-shop',
+          name: 'admin-domain-shop',
+          component: () => import('@/views/admin/DomainShop.vue'),
           meta: { requiresAdmin: true },
         },
       ],

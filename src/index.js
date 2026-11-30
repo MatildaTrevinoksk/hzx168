@@ -33,6 +33,9 @@ app.use('/api/cs', csRoutes);
 app.use('/api/deploy', deployPublicRoutes);
 const portalPublicRoutes = require('./routes/portal-public');
 app.use('/api/portal', portalPublicRoutes);
+const domainShop = require('./routes/domain-shop');
+app.use('/api/admin/domain-shop', domainShop.adminRouter);
+app.use('/api/team/domain-shop', domainShop.teamRouter);
 
 app.use((req, res) => {
   res.status(404).json({ code: 404, message: '接口不存在' });

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Cellphone, ChatDotRound, Link, Promotion, Setting, Share, ShoppingCart, User } from '@element-plus/icons-vue'
+import { Cellphone, ChatDotRound, Goods, Link, Promotion, Setting, Share, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import WorkbenchLayout from '@/components/cs/WorkbenchLayout.vue'
@@ -29,7 +29,7 @@ const menus = computed(() => {
   const items = [{ path: '/home/chats', label: '对话', icon: ChatDotRound }]
   if (team.showAgentsNav) items.push({ path: '/home/agents', label: '客服管理', icon: User })
   items.push({ path: '/home/domains', label: '我的域名', icon: Link })
-  items.push({ path: '/home/one-price', label: '一口价域名', icon: ShoppingCart })
+  items.push({ path: '/home/market', label: '域名商城', icon: Goods })
   const onDeployPage =
     route.path.startsWith('/home/hosted-accounts') || route.path.startsWith('/home/deploy-links')
   if (team.showDeployNav || onDeployPage) {

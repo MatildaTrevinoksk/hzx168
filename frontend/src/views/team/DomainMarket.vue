@@ -1,0 +1,240 @@
+<script setup lang="ts">
+import { onMounted, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import * as api from '@/api/domain-shop'
+import type { DomainOrder, DomainProduct } from '@/api/domain-shop'
+
+const tab = ref<'market' | 'orders'>('market')
+
+const loading = ref(false)
+const items = ref<DomainProduct[]>([])
+const total = ref(0)
+const page = ref(1)
+const pageSize = 24
+const q = ref('')
+const overview = ref<any>(null)
+
+const ORDER_LABEL: Record<string, string> = {
+  pending: '待付款',
+  paid: '已付款',
+  delivered: '已交付',
+  cancelled: '已取消',
+}
+
+async function loadOverview() {
+  try {
+    overview.value = await api.fetchMarketOverview()
+  } catch {
+    overview.value = null
+  }
+}
+
+async function loadProducts() {
+  loading.value = true
+  try {
+    const r = await api.fetchMarketProducts({ q: q.value || undefined, page: page.value, pageSize })
+    items.value = r.items
+    total.value = r.total
+  } catch (e: any) {
+    ElMessage.error(e?.message || '加载失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+// ---- 下单 ----
+const buy = reactive({
+  visible: false,
+  product: null as DomainProduct | null,
+  contact: '',
+  remark: '',
+  submitting: false,
+})
+
+function openBuy(p: DomainProduct) {
+  buy.product = p
+  buy.contact = ''
+  buy.remark = ''
+  buy.visible = true
+}
+
+async function confirmBuy() {
+  if (!buy.product) return
+  if (!buy.contact.trim()) return ElMessage.warning('请填联系方式，方便交付')
+  buy.submitting = true
+  try {
+    const r = await api.placeDomainOrder({
+      productId: buy.product.id,
+      contact: buy.contact.trim(),
+      remark: buy.remark.trim(),
+    })
+    buy.visible = false
+    ElMessage.success(`下单成功，订单号 ${r.order.order_no}`)
+    await Promise.all([loadProducts(), loadOverview(), loadOrders()])
+  } catch (e: any) {
+    ElMessage.error(e?.message || '下单失败')
+  } finally {
+    buy.submitting = false
+  }
+}
+
+// ---- 我的订单 ----
+const orderLoading = ref(false)
+const orders = ref<DomainOrder[]>([])
+const orderTotal = ref(0)
+const orderPage = ref(1)
+
+async function loadOrders() {
+  orderLoading.value = true
+  try {
+    const r = await api.fetchMyOrders({ page: orderPage.value, pageSize: 20 })
+    orders.value = r.items
+    orderTotal.value = r.total
+  } catch (e: any) {
+    ElMessage.error(e?.message || '加载失败')
+  } finally {
+    orderLoading.value = false
+  }
+}
+
+function copyOrderNo(no: string) {
+  navigator.clipboard?.writeText(no).then(() => ElMessage.success('已复制订单号')).catch(() => {})
+}
+
+onMounted(() => {
+  loadOverview()
+  loadProducts()
+  loadOrders()
+})
+</script>
+
+<template>
+  <div class="page">
+    <header class="head">
+      <div>
+        <h1>域名商城</h1>
+        <p class="sub">选好域名下单，我们会联系你完成付款和过户</p>
+      </div>
+      <div class="stats" v-if="overview">
+        <div class="stat">
+          <span class="n">{{ overview.on_sale }}</span>
+          <span class="l">在售</span>
+        </div>
+        <div class="stat">
+          <span class="n">{{ overview.sold }}</span>
+          <span class="l">已售</span>
+        </div>
+        <div class="stat">
+          <span class="n">{{ overview.min_price ? Number(overview.min_price).toFixed(0) : '—' }}</span>
+          <span class="l">最低价</span>
+        </div>
+      </div>
+    </header>
+
+    <el-tabs v-model="tab">
+      <el-tab-pane label="选购" name="market">
+        <div class="toolbar">
+          <el-input v-model="q" placeholder="搜索域名/标签" clearable style="width: 240px" @keyup.enter="loadProducts" />
+          <el-button type="primary" @click="loadProducts">搜索</el-button>
+          <span class="muted">共 {{ total }} 个在售域名</span>
+        </div>
+
+        <div class="grid" v-loading="loading">
+          <el-empty v-if="!loading && !items.length" description="暂时没有在售域名" style="grid-column: 1 / -1" />
+          <div v-for="p in items" :key="p.id" class="card">
+            <div class="card-top">
+              <strong class="domain">{{ p.domain }}</strong>
+              <span class="badge" v-if="p.tags">{{ p.tags.split(',')[0] }}</span>
+            </div>
+            <p class="title" v-if="p.title">{{ p.title }}</p>
+            <p class="intro" v-if="p.intro">{{ p.intro }}</p>
+            <div class="card-bottom">
+              <span class="price">{{ Number(p.price).toFixed(2) }}<small>元</small></span>
+              <el-button type="primary" size="small" @click="openBuy(p)">立即购买</el-button>
+            </div>
+          </div>
+        </div>
+
+        <div class="pager" v-if="total > pageSize">
+          <el-pagination layout="prev, pager, next" :current-page="page" :page-size="pageSize" :total="total" @current-change="(p: number) => { page = p; loadProducts() }" />
+        </div>
+      </el-tab-pane>
+
+      <el-tab-pane label="我的订单" name="orders">
+        <el-table v-loading="orderLoading" :data="orders" empty-text="还没有订单">
+          <el-table-column label="订单号" width="170">
+            <template #default="{ row }">
+              <el-link :underline="false" @click="copyOrderNo(row.order_no)">{{ row.order_no }}</el-link>
+            </template>
+          </el-table-column>
+          <el-table-column label="域名" min-width="160" prop="domain" />
+          <el-table-column label="金额" width="100">
+            <template #default="{ row }">{{ Number(row.price).toFixed(2) }} 元</template>
+          </el-table-column>
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 'delivered' ? 'success' : row.status === 'cancelled' ? 'info' : 'warning'">
+                {{ ORDER_LABEL[row.status] || row.status }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="下单时间" width="170">
+            <template #default="{ row }">{{ new Date(row.created_at).toLocaleString() }}</template>
+          </el-table-column>
+          <el-table-column label="备注" min-width="140" prop="remark" />
+        </el-table>
+
+        <div class="pager" v-if="orderTotal > 20">
+          <el-pagination layout="prev, pager, next" :current-page="orderPage" :page-size="20" :total="orderTotal" @current-change="(p: number) => { orderPage = p; loadOrders() }" />
+        </div>
+      </el-tab-pane>
+    </el-tabs>
+
+    <el-dialog v-model="buy.visible" title="确认购买" width="460px">
+      <div v-if="buy.product" class="buy-box">
+        <div class="buy-row"><span>域名</span><strong>{{ buy.product.domain }}</strong></div>
+        <div class="buy-row"><span>价格</span><strong class="price">{{ Number(buy.product.price).toFixed(2) }} 元</strong></div>
+      </div>
+      <el-form label-width="76px" style="margin-top: 14px">
+        <el-form-item label="联系方式">
+          <el-input v-model="buy.contact" placeholder="邮箱 / TG / 微信，方便交付" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="buy.remark" type="textarea" :rows="2" placeholder="选填" />
+        </el-form-item>
+      </el-form>
+      <p class="muted">下单后域名会被锁定，管理员确认收款后完成交付。</p>
+      <template #footer>
+        <el-button @click="buy.visible = false">取消</el-button>
+        <el-button type="primary" :loading="buy.submitting" @click="confirmBuy">提交订单</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.page { padding: 4px; }
+.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; flex-wrap: wrap; }
+h1 { font-size: 18px; margin: 0 0 6px; }
+.sub { margin: 0; color: #6b7c7c; font-size: 13px; }
+.stats { display: flex; gap: 22px; }
+.stat { display: flex; flex-direction: column; align-items: center; }
+.stat .n { font-size: 20px; font-weight: 600; color: #1f2d3d; }
+.stat .l { font-size: 12px; color: #8a97a6; }
+.toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+.muted { color: #8a97a6; font-size: 12.5px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.card { border: 1px solid #eef1f4; border-radius: 12px; padding: 14px; background: #fff; display: flex; flex-direction: column; gap: 6px; transition: box-shadow .15s; }
+.card:hover { box-shadow: 0 4px 16px rgba(20,40,60,.08); }
+.card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.domain { font-size: 15px; color: #1f2d3d; word-break: break-all; }
+.badge { font-size: 11px; color: #2aa76a; background: #eaf7f0; padding: 1px 6px; border-radius: 6px; white-space: nowrap; }
+.title { margin: 0; font-size: 12.5px; color: #6b7c7c; }
+.intro { margin: 0; font-size: 12px; color: #8a97a6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.card-bottom { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: 8px; }
+.price { color: #e2483d; font-weight: 600; font-size: 16px; }
+.price small { font-size: 11px; margin-left: 2px; }
+.pager { display: flex; justify-content: center; margin-top: 16px; }
+.buy-row { display: flex; justify-content: space-between; padding: 6px 0; font-size: 13px; color: #6b7c7c; }
+.buy-row strong { color: #1f2d3d; }
+</style>
