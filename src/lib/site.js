@@ -66,15 +66,12 @@ function buildIndexHtml({ domain, mode, embedUrl, chatSlug }) {
       '</title></head><body><div id="app"></div></body></html>';
   }
 
+  // 根路径直接渲染客服页：前端 / 路由会按 Host 调 /api/cs/by-host 拿到客服
   const inject = [
     '<script>',
     '(function(){',
-    '  var SLUG = ' + JSON.stringify(slug) + ';',
     '  document.title = "在线客服";',
-    '  var p = location.pathname;',
-    '  if (p === "/" || p === "" || p === "/c" || p === "/c/") {',
-    '    try { history.replaceState(null, "", "/c/" + SLUG); } catch (e) {}',
-    '  }',
+    '  window.__HOST_CHAT__ = true;',
     '})();',
     '</script>',
   ].join('\n');

@@ -699,8 +699,18 @@ async function getChannelBySlug(chatSlug, req) {
   if (!agent || agent.status !== 'enabled' || agent.team_status !== 'enabled') return null;
   const domain = await getDomainByAgentId(agent.id);
   agent.chat_domain = domain;
-  if (domain) {
-    if (host !== domain) return null;
+
+  // 该客服可用的域名 = team_domains 手绑的 + user_sites 商城买的
+  const siteRes = await pool.query(
+    "SELECT domain FROM user_sites WHERE chat_slug = $1 AND status <> 'deleted'",
+    [chatSlug]
+  );
+  const allowed = new Set([domain, ...siteRes.rows.map((r) => r.domain)].filter(Boolean));
+  agent.chat_domain = domain || (siteRes.rows[0] && siteRes.rows[0].domain) || '';
+
+  if (allowed.size) {
+    // 有域名绑定：只允许从这些域名访问
+    if (host && !allowed.has(host)) return null;
   } else if (host && !isMainHost(host)) {
     return null;
   }
@@ -710,7 +720,9 @@ async function getChannelBySlug(chatSlug, req) {
 async function getChannelByHost(req) {
   const host = requestHost(req);
   if (!host || isMainHost(host)) return null;
-  const { rows } = await pool.query(
+
+  // 1) 手绑域名（team_domains）
+  let { rows } = await pool.query(
     `SELECT a.*, u.status AS team_status, d.domain AS chat_domain
        FROM team_domains d
        JOIN agents a ON a.id = d.agent_id
@@ -718,6 +730,19 @@ async function getChannelByHost(req) {
       WHERE d.domain = $1`,
     [host]
   );
+
+  // 2) 商城买的域名（user_sites），通过 chat_slug 关联客服
+  if (!rows[0]) {
+    ({ rows } = await pool.query(
+      `SELECT a.*, u.status AS team_status, s.domain AS chat_domain
+         FROM user_sites s
+         JOIN agents a ON a.chat_slug = s.chat_slug AND a.team_id = s.user_id
+         JOIN users u ON u.id = a.team_id
+        WHERE s.domain = $1 AND s.status <> 'deleted'`,
+      [host]
+    ));
+  }
+
   const agent = rows[0];
   if (!agent || agent.status !== 'enabled' || agent.team_status !== 'enabled') return null;
   return { ownerType: 'agent', owner: agent, teamId: agent.team_id, profile: agentPublicProfile(agent) };
