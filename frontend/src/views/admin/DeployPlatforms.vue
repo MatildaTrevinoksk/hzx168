@@ -59,6 +59,20 @@ async function saveNetlifyToken() {
   }
 }
 
+async function copyToken(row: AdminDeployPlatform) {
+  const token = (row.appSecret || '').trim()
+  if (!token) {
+    ElMessage.warning('还没有配置 Token')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(token)
+    ElMessage.success('Token 已复制')
+  } catch {
+    ElMessage.error('复制失败，请手动选中')
+  }
+}
+
 async function loadPlatforms() {
   loadingPlatforms.value = true
   try {
@@ -142,13 +156,18 @@ onMounted(() => {
         <h3>{{ row.name }}</h3>
         <template v-if="platformCode(row, index) === 'netlify'">
           <p class="token-state">
-            {{ row.hasSecret ? 'Token 已配置' : '尚未配置 Token' }}
+            {{ row.hasSecret ? '当前 Token（点击复制）' : '尚未配置 Token' }}
           </p>
+          <div v-if="row.hasSecret" class="token-row">
+            <el-input :model-value="row.appSecret" readonly />
+            <el-button type="primary" size="small" @click="copyToken(row)">复制</el-button>
+          </div>
           <el-input
             v-model="netlifyToken"
-            placeholder="Netlify Personal Access Token"
+            placeholder="粘贴新的 Netlify Token 覆盖"
             show-password
             clearable
+            style="margin-top: 8px"
           />
           <el-button
             type="primary"
@@ -348,5 +367,6 @@ h3 {
   }
 }
 .token-state { margin: 6px 0; font-size: 12px; color: #0e8f82; }
+.token-row { display: flex; gap: 8px; align-items: center; }
 .token-hint { margin: 6px 0 0; font-size: 11px; color: #8a97a6; line-height: 1.4; word-break: break-all; }
 </style>

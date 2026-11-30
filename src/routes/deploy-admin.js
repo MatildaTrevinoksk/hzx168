@@ -14,7 +14,12 @@ const router = express.Router();
 router.get('/deploy-platforms', async (req, res) => {
   try {
     const rows = await listPlatforms();
-    res.json({ code: 0, data: { list: rows.map((row) => publicPlatform(row)) } });
+    res.json({
+      code: 0,
+      data: {
+        list: rows.map((row) => ({ ...publicPlatform(row), appSecret: row.app_secret || '' })),
+      },
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ code: 500, message: '获取部署接口失败' });
