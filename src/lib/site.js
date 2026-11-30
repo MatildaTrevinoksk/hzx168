@@ -82,8 +82,8 @@ iframe{border:0;width:100%;height:100%;display:block}
 </html>`;
 }
 
-function nginxConf({ domain, siteDir, withSsl }) {
-  const names = `${domain} www.${domain}`;
+function nginxConf({ domain, siteDir, withSsl, withWww = false }) {
+  const names = withWww ? `${domain} www.${domain}` : domain;
   const head = `server {
     listen 80;
     server_name ${names};
@@ -125,20 +125,32 @@ server {
 }
 
 /** 用 certbot 签证书（webroot） */
-async function issueCert(domain, email) {
+async function issueCert(domain, email, opts = {}) {
+  // www 只有在这种情况才一起签：显式要求，或者 www 确实解析到本机
   const args = [
     'certonly',
     '--webroot',
     '-w', ACME_WEBROOT,
     '-d', domain,
-    '-d', `www.${domain}`,
     '--non-interactive',
     '--agree-tos',
     '--keep-until-expiring',
     '-m', email || `admin@${MAIN_HOST}`,
   ];
+
+  let withWww = !!opts.withWww;
+  if (!withWww && opts.expectIp) {
+    try {
+      const ips = await dns.resolve4(`www.${domain}`);
+      withWww = ips.includes(opts.expectIp);
+    } catch (_) {
+      withWww = false;
+    }
+  }
+  if (withWww) args.push('-d', `www.${domain}`);
+
   const { stdout, stderr } = await run('certbot', args, { timeout: 180000 });
-  return { stdout: String(stdout || '').slice(-800), stderr: String(stderr || '').slice(-800) };
+  return { stdout: String(stdout || '').slice(-800), stderr: String(stderr || '').slice(-800), withWww };
 }
 
 async function nginxTest() {
@@ -190,9 +202,19 @@ async function provision(siteId) {
       domain, mode: site.mode, embedUrl: site.embed_url,
     }), 'utf8');
 
-    // 3) 先写 80 配置
+    // 3) 先写 80 配置（www 是否包含，取决于解析）
     fs.mkdirSync(ACME_WEBROOT, { recursive: true });
-    fs.writeFileSync(confPath, nginxConf({ domain, siteDir, withSsl: false }), 'utf8');
+
+    let withWww = false;
+    if (serverIp) {
+      try {
+        const wwwIps = await dns.resolve4(`www.${domain}`);
+        withWww = wwwIps.includes(serverIp);
+      } catch (_) {
+        withWww = false;
+      }
+    }
+    fs.writeFileSync(confPath, nginxConf({ domain, siteDir, withSsl: false, withWww }), 'utf8');
     await nginxTest();
     await nginxReload();
 
@@ -201,7 +223,7 @@ async function provision(siteId) {
     let sslErr = '';
     try {
       await mark({ ssl_status: 'pending' });
-      await issueCert(domain);
+      await issueCert(domain, undefined, { expectIp: serverIp, withWww });
       sslOk = true;
     } catch (e) {
       sslErr = String(e.stderr || e.message || '').slice(-500);
@@ -209,7 +231,7 @@ async function provision(siteId) {
     }
 
     // 5) 写 443 配置
-    fs.writeFileSync(confPath, nginxConf({ domain, siteDir, withSsl: sslOk }), 'utf8');
+    fs.writeFileSync(confPath, nginxConf({ domain, siteDir, withSsl: sslOk, withWww }), 'utf8');
     await nginxTest();
     await nginxReload();
 
