@@ -30,7 +30,6 @@ async function loadAgents() {
 const picked = ref<number[]>([])
 const batch = reactive({
   visible: false,
-  contact: '',
   remark: '',
   submitting: false,
 })
@@ -51,19 +50,17 @@ function toggleAll() {
 
 function openBatch() {
   if (!picked.value.length) return ElMessage.warning('请先选择域名')
-  batch.contact = ''
+  if (!agents.value.length) return ElMessage.warning('还没有可用客服，请先在客服管理里添加')
   batch.remark = ''
   batch.visible = true
 }
 
 async function submitBatch() {
-  if (!batch.contact.trim()) return ElMessage.warning('请填联系方式')
   batch.submitting = true
   try {
     if (!pickedAgentId.value) return ElMessage.warning('请先选择客服')
     const r = await api.placeBatchOrder({
       items: picked.value.map((id) => ({ productId: id })),
-      contact: batch.contact.trim(),
       remark: batch.remark.trim(),
       agentId: pickedAgentId.value,
     })
@@ -119,27 +116,24 @@ async function loadProducts() {
 const buy = reactive({
   visible: false,
   product: null as DomainProduct | null,
-  contact: '',
   remark: '',
   submitting: false,
 })
 
 function openBuy(p: DomainProduct) {
+  if (!agents.value.length) return ElMessage.warning('还没有可用客服，请先在客服管理里添加')
   buy.product = p
-  buy.contact = ''
   buy.remark = ''
   buy.visible = true
 }
 
 async function confirmBuy() {
   if (!buy.product) return
-  if (!buy.contact.trim()) return ElMessage.warning('请填联系方式，方便交付')
   buy.submitting = true
   try {
     if (!pickedAgentId.value) return ElMessage.warning('请先选择客服')
     const r = await api.placeDomainOrder({
       productId: buy.product.id,
-      contact: buy.contact.trim(),
       remark: buy.remark.trim(),
       agentId: pickedAgentId.value,
     })
@@ -298,9 +292,6 @@ onMounted(() => {
             <el-option v-for="a in agents" :key="a.id" :label="a.name" :value="a.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="联系方式">
-          <el-input v-model="batch.contact" placeholder="邮箱 / TG / 微信" />
-        </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="batch.remark" type="textarea" :rows="2" placeholder="选填" />
         </el-form-item>
@@ -335,9 +326,6 @@ onMounted(() => {
             </el-option>
           </el-select>
         </el-form-item>
-        <el-form-item label="联系方式">
-          <el-input v-model="buy.contact" placeholder="邮箱 / TG / 微信，方便交付" />
-        </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="buy.remark" type="textarea" :rows="2" placeholder="选填" />
         </el-form-item>
@@ -345,7 +333,7 @@ onMounted(() => {
       <p class="muted" v-if="buy.product && myBalance < Number(buy.product.price)">
         <span class="warn">余额不足，需要 {{ Number(buy.product.price).toFixed(2) }} U，当前 {{ myBalance.toFixed(2) }} U</span>
       </p>
-      <p class="muted" v-else>下单后立即扣余额并自动建站，证书签发约需 1-2 分钟。</p>
+      <p class="muted">下单后立即扣余额并自动建站，证书签发约需 1-2 分钟，完成后在「我的站点」可以看到客服链接。</p>
       <template #footer>
         <el-button @click="buy.visible = false">取消</el-button>
         <el-button type="primary" :loading="buy.submitting" @click="confirmBuy">提交订单</el-button>
