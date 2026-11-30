@@ -1,0 +1,290 @@
+'use strict';
+
+/**
+ * 自动建站：Nginx 虚拟主机 + Let's Encrypt 证书。
+ *
+ * 两种模式：
+ *   embed      站点首页用 iframe 内嵌客服页（https://hzx168.cc/c/{slug}）
+ *   standalone 直接 302 到客服页（独立打开，不套 iframe）
+ *
+ * 流程：建目录 → 写 index.html → 写 nginx conf → certbot 签证书 → reload
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
+const dns = require('dns').promises;
+const { pool } = require('../db/pool');
+
+const run = promisify(execFile);
+
+const SITE_ROOT = '/var/www/sites';
+const NGINX_CONF_DIR = '/etc/nginx/conf.d';
+const ACME_WEBROOT = '/var/www/acme';
+const MAIN_HOST = 'hzx168.cc';
+
+async function getSetting(key, fallback = '') {
+  const r = await pool.query('SELECT value FROM app_settings WHERE key = $1', [key]);
+  return r.rows[0] ? r.rows[0].value : fallback;
+}
+
+async function setSetting(key, value) {
+  await pool.query(
+    `INSERT INTO app_settings (key, value) VALUES ($1, $2)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [key, String(value ?? '')]
+  );
+}
+
+/** 校验域名解析是否指向本机 */
+async function checkResolve(domain, expectIp) {
+  try {
+    const addrs = await dns.resolve4(domain);
+    return { ok: addrs.includes(expectIp), ips: addrs, expectIp };
+  } catch (e) {
+    return { ok: false, ips: [], expectIp, error: e.code || e.message };
+  }
+}
+
+/** 生成站点首页 */
+function buildIndexHtml({ domain, mode, embedUrl }) {
+  if (mode === 'standalone') {
+    // 独立模式：直接跳客服页
+    return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${domain}</title>
+<meta http-equiv="refresh" content="0;url=${embedUrl}">
+<script>location.replace(${JSON.stringify(embedUrl)});</script>
+<style>body{margin:0;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;color:#666}</style>
+</head>
+<body>正在进入…</body>
+</html>`;
+  }
+  // 内嵌模式
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${domain}</title>
+<style>
+html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#fff}
+iframe{border:0;width:100%;height:100%;display:block}
+</style>
+</head>
+<body>
+<iframe src="${embedUrl}" allow="clipboard-write; microphone; camera" referrerpolicy="no-referrer-when-downgrade"></iframe>
+</body>
+</html>`;
+}
+
+function nginxConf({ domain, siteDir, withSsl }) {
+  const names = `${domain} www.${domain}`;
+  const head = `server {
+    listen 80;
+    server_name ${names};
+    root ${siteDir};
+    index index.html;
+
+    location /.well-known/acme-challenge/ {
+        root ${ACME_WEBROOT};
+        default_type "text/plain";
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}`;
+  if (!withSsl) return head + '\n';
+
+  return head + `
+
+server {
+    listen 443 ssl http2;
+    server_name ${names};
+    root ${siteDir};
+    index index.html;
+
+    ssl_certificate     /etc/letsencrypt/live/${domain}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${domain}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers HIGH:!aNULL:!MD5;
+    ssl_session_cache shared:SSL:10m;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
+`;
+}
+
+/** 用 certbot 签证书（webroot） */
+async function issueCert(domain, email) {
+  const args = [
+    'certonly',
+    '--webroot',
+    '-w', ACME_WEBROOT,
+    '-d', domain,
+    '-d', `www.${domain}`,
+    '--non-interactive',
+    '--agree-tos',
+    '--keep-until-expiring',
+    '-m', email || `admin@${MAIN_HOST}`,
+  ];
+  const { stdout, stderr } = await run('certbot', args, { timeout: 180000 });
+  return { stdout: String(stdout || '').slice(-800), stderr: String(stderr || '').slice(-800) };
+}
+
+async function nginxTest() {
+  await run('nginx', ['-t'], { timeout: 30000 });
+}
+
+async function nginxReload() {
+  await run('systemctl', ['reload', 'nginx'], { timeout: 30000 });
+}
+
+/**
+ * 创建站点（异步执行，先标记 creating）
+ * @param {object} opts { siteId }
+ */
+async function provision(siteId) {
+  const r = await pool.query('SELECT * FROM user_sites WHERE id = $1', [siteId]);
+  const site = r.rows[0];
+  if (!site) throw new Error('站点不存在');
+
+  const domain = site.domain;
+  const siteDir = path.join(SITE_ROOT, domain);
+  const confPath = path.join(NGINX_CONF_DIR, `site-${domain}.conf`);
+  const serverIp = await getSetting('server_ip', '');
+
+  const mark = async (patch) => {
+    const sets = [];
+    const params = [];
+    for (const [k, v] of Object.entries(patch)) {
+      params.push(v);
+      sets.push(`${k} = $${params.length}`);
+    }
+    params.push(siteId);
+    await pool.query(`UPDATE user_sites SET ${sets.join(', ')}, updated_at = now() WHERE id = $${params.length}`, params);
+  };
+
+  try {
+    // 1) 解析校验
+    if (serverIp) {
+      const chk = await checkResolve(domain, serverIp);
+      if (!chk.ok) {
+        await mark({ status: 'failed', error: `域名未解析到 ${serverIp}（当前：${chk.ips.join(',') || chk.error || '无记录'}）` });
+        return { ok: false, error: '域名未解析到本机' };
+      }
+    }
+
+    // 2) 目录 + 首页
+    fs.mkdirSync(siteDir, { recursive: true });
+    fs.writeFileSync(path.join(siteDir, 'index.html'), buildIndexHtml({
+      domain, mode: site.mode, embedUrl: site.embed_url,
+    }), 'utf8');
+
+    // 3) 先写 80 配置
+    fs.mkdirSync(ACME_WEBROOT, { recursive: true });
+    fs.writeFileSync(confPath, nginxConf({ domain, siteDir, withSsl: false }), 'utf8');
+    await nginxTest();
+    await nginxReload();
+
+    // 4) 签证书
+    let sslOk = false;
+    let sslErr = '';
+    try {
+      await mark({ ssl_status: 'pending' });
+      await issueCert(domain);
+      sslOk = true;
+    } catch (e) {
+      sslErr = String(e.stderr || e.message || '').slice(-500);
+      await mark({ ssl_status: 'error', error: '证书签发失败：' + sslErr });
+    }
+
+    // 5) 写 443 配置
+    fs.writeFileSync(confPath, nginxConf({ domain, siteDir, withSsl: sslOk }), 'utf8');
+    await nginxTest();
+    await nginxReload();
+
+    await mark({
+      status: 'active',
+      site_dir: siteDir,
+      nginx_conf: confPath,
+      ssl_status: sslOk ? 'active' : 'error',
+      error: sslOk ? '' : sslErr,
+    });
+    return { ok: true, ssl: sslOk };
+  } catch (e) {
+    await mark({ status: 'failed', error: String(e.message || e).slice(0, 800) }).catch(() => {});
+    return { ok: false, error: e.message };
+  }
+}
+
+/** 删除站点（Nginx 配置 + 目录 + 证书） */
+async function destroy(siteId) {
+  const r = await pool.query('SELECT * FROM user_sites WHERE id = $1', [siteId]);
+  const site = r.rows[0];
+  if (!site) throw new Error('站点不存在');
+
+  const domain = site.domain;
+  const confPath = path.join(NGINX_CONF_DIR, `site-${domain}.conf`);
+  const siteDir = path.join(SITE_ROOT, domain);
+
+  try {
+    if (fs.existsSync(confPath)) fs.unlinkSync(confPath);
+  } catch (_) {}
+  try {
+    if (fs.existsSync(siteDir)) fs.rmSync(siteDir, { recursive: true, force: true });
+  } catch (_) {}
+  try {
+    await run('certbot', ['delete', '--cert-name', domain, '--non-interactive'], { timeout: 60000 });
+  } catch (_) {}
+
+  try {
+    await nginxTest();
+    await nginxReload();
+  } catch (_) {}
+
+  await pool.query('UPDATE user_sites SET status = $1, updated_at = now() WHERE id = $2', ['deleted', siteId]);
+  return { ok: true };
+}
+
+async function listByUser(userId) {
+  const r = await pool.query(
+    'SELECT * FROM user_sites WHERE user_id = $1 AND status <> $2 ORDER BY id DESC',
+    [userId, 'deleted']
+  );
+  return r.rows;
+}
+
+async function listAll() {
+  const r = await pool.query(
+    `SELECT s.*, u.username FROM user_sites s
+     LEFT JOIN users u ON u.id = s.user_id
+     WHERE s.status <> 'deleted' ORDER BY s.id DESC LIMIT 500`
+  );
+  return r.rows;
+}
+
+module.exports = {
+  SITE_ROOT,
+  NGINX_CONF_DIR,
+  ACME_WEBROOT,
+  buildIndexHtml,
+  nginxConf,
+  checkResolve,
+  issueCert,
+  provision,
+  destroy,
+  listByUser,
+  listAll,
+  getSetting,
+  setSetting,
+};

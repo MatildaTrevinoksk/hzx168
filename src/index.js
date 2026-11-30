@@ -36,6 +36,12 @@ app.use('/api/portal', portalPublicRoutes);
 const domainShop = require('./routes/domain-shop');
 app.use('/api/admin/domain-shop', domainShop.adminRouter);
 app.use('/api/team/domain-shop', domainShop.teamRouter);
+const wallet = require('./routes/wallet');
+app.use('/api/team/wallet', wallet.teamRouter);
+app.use('/api/admin/wallet', wallet.adminRouter);
+const sites = require('./routes/sites');
+app.use('/api/team/sites', sites.teamRouter);
+app.use('/api/admin/sites', sites.adminRouter);
 
 app.use((req, res) => {
   res.status(404).json({ code: 404, message: '接口不存在' });

@@ -12,6 +12,9 @@
 
 const crypto = require('crypto');
 const { pool } = require('../db/pool');
+const balanceLib = require('./balance');
+const siteLib = require('./site');
+const dns = require('dns').promises;
 
 const PRODUCT_STATUS = ['on_sale', 'reserved', 'sold', 'offline'];
 const ORDER_STATUS = ['pending', 'paid', 'delivered', 'cancelled'];
@@ -142,10 +145,30 @@ async function deleteProduct(id) {
   await pool.query('DELETE FROM domain_products WHERE id = $1', [id]);
 }
 
-/** 批量导入：lines = "domain,price,title" 每行一个 */
-async function importProducts(text) {
+/** 查域名是否解析到目标 IP */
+async function resolveOne(domain, expectIp) {
+  try {
+    const ips = await dns.resolve4(domain);
+    return { ok: ips.includes(expectIp), ips };
+  } catch (e) {
+    return { ok: false, ips: [], error: e.code || e.message };
+  }
+}
+
+/**
+ * 批量导入：每行 `域名,价格,标题`
+ * opts.checkDns = true 时校验解析是否指向 server_ip，未解析的跳过
+ */
+async function importProducts(text, opts = {}) {
   const lines = String(text || '').split('\n').map((x) => x.trim()).filter(Boolean);
-  const result = { inserted: 0, skipped: 0, errors: [] };
+  const result = { inserted: 0, skipped: 0, unresolved: 0, errors: [] };
+
+  let expectIp = '';
+  if (opts.checkDns) {
+    const r = await pool.query("SELECT value FROM app_settings WHERE key = 'server_ip'");
+    expectIp = r.rows[0] ? r.rows[0].value : '';
+  }
+
   for (const line of lines) {
     const [domainRaw, priceRaw, ...rest] = line.split(/[,\t]/);
     const domain = normalizeDomain(domainRaw);
@@ -155,12 +178,34 @@ async function importProducts(text) {
       result.errors.push({ line, reason: '域名或价格不合法' });
       continue;
     }
+
+    let resolvedIp = '';
+    let resolvedAt = null;
+    if (opts.checkDns && expectIp) {
+      const chk = await resolveOne(domain, expectIp);
+      if (!chk.ok) {
+        result.unresolved += 1;
+        result.skipped += 1;
+        result.errors.push({
+          line,
+          reason: `未解析到 ${expectIp}（当前：${chk.ips.join(',') || chk.error || '无 A 记录'}）`,
+        });
+        continue;
+      }
+      resolvedIp = chk.ips.find((x) => x === expectIp) || chk.ips[0] || '';
+      resolvedAt = new Date();
+    }
+
     try {
       await pool.query(
-        `INSERT INTO domain_products (domain, price, title, status)
-         VALUES ($1, $2, $3, 'on_sale')
-         ON CONFLICT (domain) DO UPDATE SET price = EXCLUDED.price, updated_at = now()`,
-        [domain, price, String(rest.join(' ') || '').slice(0, 190)]
+        `INSERT INTO domain_products (domain, price, title, status, resolved_ip, resolved_at)
+         VALUES ($1, $2, $3, 'on_sale', $4, $5)
+         ON CONFLICT (domain) DO UPDATE
+           SET price = EXCLUDED.price,
+               resolved_ip = COALESCE(EXCLUDED.resolved_ip, domain_products.resolved_ip),
+               resolved_at = COALESCE(EXCLUDED.resolved_at, domain_products.resolved_at),
+               updated_at = now()`,
+        [domain, price, String(rest.join(' ') || '').slice(0, 190), resolvedIp, resolvedAt]
       );
       result.inserted += 1;
     } catch (e) {
@@ -169,6 +214,66 @@ async function importProducts(text) {
     }
   }
   return result;
+}
+
+/** 批量改价 */
+async function batchSetPrice({ ids = [], price, percent }) {
+  if (!Array.isArray(ids) || !ids.length) throw new Error('请选择域名');
+  const nums = ids.map((x) => Number(x)).filter((x) => Number.isFinite(x));
+  if (!nums.length) throw new Error('域名 ID 不合法');
+
+  if (price !== undefined && price !== null && price !== '') {
+    const p = Number(price);
+    if (!Number.isFinite(p) || p < 0) throw new Error('价格不合法');
+    const r = await pool.query(
+      'UPDATE domain_products SET price = $1, updated_at = now() WHERE id = ANY($2::int[]) RETURNING id',
+      [p, nums]
+    );
+    return { updated: r.rows.length, mode: 'fixed', price: p };
+  }
+
+  if (percent !== undefined && percent !== null && percent !== '') {
+    const pct = Number(percent);
+    if (!Number.isFinite(pct)) throw new Error('比例不合法');
+    const r = await pool.query(
+      `UPDATE domain_products
+          SET price = ROUND(price * (1 + $1::numeric / 100), 2),
+              updated_at = now()
+        WHERE id = ANY($2::int[])
+        RETURNING id`,
+      [pct, nums]
+    );
+    return { updated: r.rows.length, mode: 'percent', percent: pct };
+  }
+
+  throw new Error('请提供固定价格或调整比例');
+}
+
+/** 重新校验解析状态 */
+async function refreshResolve(ids = []) {
+  const r = await pool.query("SELECT value FROM app_settings WHERE key = 'server_ip'");
+  const expectIp = r.rows[0] ? r.rows[0].value : '';
+  if (!expectIp) throw new Error('未配置服务器 IP');
+
+  const rows = ids.length
+    ? await pool.query('SELECT id, domain FROM domain_products WHERE id = ANY($1::int[])', [ids.map(Number)])
+    : await pool.query('SELECT id, domain FROM domain_products LIMIT 500');
+
+  const out = { total: rows.rows.length, resolved: 0, unresolved: 0, details: [] };
+  for (const row of rows.rows) {
+    const chk = await resolveOne(row.domain, expectIp);
+    if (chk.ok) {
+      out.resolved += 1;
+      await pool.query(
+        "UPDATE domain_products SET resolved_ip = $1, resolved_at = now() WHERE id = $2",
+        [expectIp, row.id]
+      );
+    } else {
+      out.unresolved += 1;
+      out.details.push({ domain: row.domain, ips: chk.ips, error: chk.error });
+    }
+  }
+  return out;
 }
 
 /** 订单列表 */
@@ -202,34 +307,89 @@ async function listOrders(opts = {}) {
   return { items: listRes.rows, total: totalRes.rows[0].total, page, pageSize };
 }
 
-/** 下单（事务：锁商品 → 建订单 → 标记 reserved） */
-async function createOrder({ buyerId, buyerUsername, productId, contact, remark }) {
+/**
+ * 下单购买：
+ *   1. 锁商品 → 校验状态
+ *   2. 扣余额（USDT）→ 不够直接拒绝
+ *   3. 建订单（paid）
+ *   4. 建站点记录（creating）→ 异步 provision（Nginx + HTTPS）
+ */
+async function createOrder({ buyerId, buyerUsername, productId, contact, remark, payMethod = 'balance', embedUrl, siteMode }) {
   const client = await pool.connect();
+  let order = null;
+  let product = null;
+  let payInfo = null;
+
   try {
     await client.query('BEGIN');
+
     const p = await client.query('SELECT * FROM domain_products WHERE id = $1 FOR UPDATE', [productId]);
-    const product = p.rows[0];
+    product = p.rows[0];
     if (!product) throw new Error('域名不存在');
     if (product.status !== 'on_sale') throw new Error('该域名已售出或已下架');
 
+    const mode = (siteMode || product.site_mode || 'embed') === 'standalone' ? 'standalone' : 'embed';
+
+    // 扣余额（USDT）
+    if (payMethod === 'balance') {
+      const price = Number(product.price);
+      const cur = await client.query('SELECT balance_usdt FROM users WHERE id = $1 FOR UPDATE', [buyerId]);
+      if (!cur.rows[0]) throw new Error('用户不存在');
+      const bal = Number(cur.rows[0].balance_usdt);
+      if (bal < price) {
+        throw new Error(`余额不足：需要 ${price.toFixed(2)} USDT，当前 ${bal.toFixed(2)} USDT，请先充值`);
+      }
+      const after = Number((bal - price).toFixed(6));
+      await client.query('UPDATE users SET balance_usdt = $1, updated_at = now() WHERE id = $2', [after, buyerId]);
+      await client.query(
+        `INSERT INTO balance_logs (user_id, kind, currency, amount, balance_after, ref_type, remark)
+         VALUES ($1, 'purchase', 'USDT', $2, $3, 'domain_order', $4)`,
+        [buyerId, -price, after, `购买 ${product.domain}`]
+      );
+      payInfo = { currency: 'USDT', amount: price, balanceAfter: after };
+    }
+
     const orderNo = genOrderNo();
     const ins = await client.query(
-      `INSERT INTO domain_orders (order_no, product_id, domain, price, buyer_id, buyer_username, contact, remark, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending') RETURNING *`,
+      `INSERT INTO domain_orders
+         (order_no, product_id, domain, price, buyer_id, buyer_username, contact, remark,
+          status, pay_method, site_mode, embed_url)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'paid',$9,$10,$11)
+       RETURNING *`,
       [
-        orderNo,
-        product.id,
-        product.domain,
-        product.price,
-        buyerId,
+        orderNo, product.id, product.domain, product.price, buyerId,
         String(buyerUsername || '').slice(0, 120),
         String(contact || '').slice(0, 190),
         String(remark || '').slice(0, 2000),
+        payMethod, mode, String(embedUrl || '').slice(0, 2000),
       ]
     );
-    await client.query("UPDATE domain_products SET status = 'reserved', updated_at = now() WHERE id = $1", [product.id]);
+    order = ins.rows[0];
+
+    await client.query(
+      "UPDATE domain_products SET status = 'reserved', updated_at = now() WHERE id = $1",
+      [product.id]
+    );
+
+    // 建站点记录
+    const st = await client.query(
+      `INSERT INTO user_sites (user_id, domain, product_id, order_id, mode, embed_url, status)
+       VALUES ($1,$2,$3,$4,$5,$6,'creating') RETURNING *`,
+      [buyerId, product.domain, product.id, order.id, mode, String(embedUrl || '')]
+    );
+    await client.query('UPDATE domain_orders SET site_id = $1 WHERE id = $2', [st.rows[0].id, order.id]);
+
     await client.query('COMMIT');
-    return { order: ins.rows[0], product };
+
+    // 异步建站（不阻塞响应）
+    const siteId = st.rows[0].id;
+    setImmediate(() => {
+      siteLib.provision(siteId).catch((e) => {
+        console.error('[site] provision failed', siteId, e.message);
+      });
+    });
+
+    return { order, product, site: st.rows[0], pay: payInfo };
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
     throw e;
@@ -305,6 +465,9 @@ module.exports = {
   updateProduct,
   deleteProduct,
   importProducts,
+  batchSetPrice,
+  refreshResolve,
+  resolveOne,
   listOrders,
   createOrder,
   updateOrderStatus,

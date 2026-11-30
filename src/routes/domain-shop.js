@@ -33,7 +33,8 @@ adminRouter.post('/products', async (req, res) => {
 
 adminRouter.post('/products/import', async (req, res) => {
   try {
-    const result = await shop.importProducts((req.body || {}).text);
+    const b = req.body || {};
+    const result = await shop.importProducts(b.text, { checkDns: b.checkDns !== false });
     res.json({ code: 0, data: result });
   } catch (e) {
     res.status(400).json({ code: 400, message: e.message });
@@ -53,6 +54,26 @@ adminRouter.delete('/products/:id', async (req, res) => {
   try {
     await shop.deleteProduct(Number(req.params.id));
     res.json({ code: 0, data: { ok: true } });
+  } catch (e) {
+    res.status(400).json({ code: 400, message: e.message });
+  }
+});
+
+adminRouter.post('/products/batch-price', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const r = await shop.batchSetPrice({ ids: b.ids, price: b.price, percent: b.percent });
+    res.json({ code: 0, data: r });
+  } catch (e) {
+    res.status(400).json({ code: 400, message: e.message });
+  }
+});
+
+adminRouter.post('/products/refresh-resolve', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const r = await shop.refreshResolve(b.ids || []);
+    res.json({ code: 0, data: r });
   } catch (e) {
     res.status(400).json({ code: 400, message: e.message });
   }
