@@ -8,8 +8,8 @@ const qwenDeploy = require('./qwen-deploy');
 const qwenApp = require('./qwen-app');
 const QRCode = require('qrcode');
 
-const PLATFORMS = ['qwen', 'doubao', 'netlify'];
-const PLATFORM_NAMES = { qwen: '千问', doubao: '豆包', netlify: 'Netlify' };
+const PLATFORMS = ['netlify'];
+const PLATFORM_NAMES = { netlify: 'Netlify' };
 const QR_TTL_MS = 5 * 60 * 1000;
 
 function isPlatform(value) {

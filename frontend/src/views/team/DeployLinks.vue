@@ -252,13 +252,12 @@ async function toggleLink(row: DeployLink) {
 
 /** 各平台的实际部署地址 */
 function linkUrl(row: DeployLink): string {
-  return row.netlifyUrl || row.qwenShareUrl || row.embedUrl || ''
+  return row.netlifyUrl || row.embedUrl || ''
 }
 
 /** 该平台链接的叫法 */
 function linkLabel(row: DeployLink): string {
   if (row.platform === 'netlify') return 'Netlify 链接'
-  if (row.platform === 'qwen') return '千问链接'
   return '部署链接'
 }
 
@@ -346,7 +345,7 @@ onMounted(load)
     <div class="head">
       <div>
         <h2>部署链接</h2>
-        <p>选择已托管的账号和本团队的客服对话链接，生成可内嵌到千问、豆包中的访问地址。</p>
+        <p>选择已托管的账号和本团队的客服对话链接，生成可内嵌到第三方站的访问地址。</p>
       </div>
       <el-button type="primary" @click="openCreate">新建部署链接</el-button>
     </div>
@@ -455,7 +454,7 @@ onMounted(load)
       @closed="createdLink = null"
     >
       <div v-if="createdLink" class="created-box">
-        <p class="created-lead">已提交部署，Netlify 几秒完成、千问约 1-2 分钟。刷新列表即可在「部署链接」处复制地址。</p>
+        <p class="created-lead">已提交部署，Netlify 几秒完成。刷新列表即可在「部署链接」处复制地址。</p>
         <p class="created-name">{{ linkTitle(createdLink) }}</p>
         <div class="created-url">
           <span class="url">{{ linkUrl(createdLink) }}</span>

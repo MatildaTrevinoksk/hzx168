@@ -315,7 +315,7 @@ onUnmounted(() => {
     <div class="head">
       <div>
         <h2>托管账号</h2>
-        <p>扫码登录绑定千问、豆包账号，可同时托管多个。凭证归团队保管，客服可以使用这些账号，但看不到登录态。</p>
+        <p>扫码登录绑定托管账号，可同时托管多个。凭证归团队保管，客服可以使用这些账号，但看不到登录态。</p>
       </div>
       <el-button type="primary" :loading="qrStarting" :disabled="!platforms.length" @click="chooseAndStart">
         扫码托管

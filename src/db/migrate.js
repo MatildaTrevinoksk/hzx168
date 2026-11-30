@@ -258,11 +258,6 @@ async function migrate() {
     )
   `);
   await pool.query(`
-    INSERT INTO deploy_platforms (code, name)
-    VALUES ('qwen', '千问'), ('doubao', '豆包')
-    ON CONFLICT (code) DO NOTHING
-  `);
-  await pool.query(`
     CREATE TABLE IF NOT EXISTS team_platform_grants (
       id         SERIAL PRIMARY KEY,
       team_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

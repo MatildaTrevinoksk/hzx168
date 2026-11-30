@@ -27,9 +27,6 @@ const filteredUsers = computed(() => {
 function platformCode(row: AdminDeployPlatform, index = 0) {
   const code = (row.code || '').trim()
   if (code) return code
-  const name = `${row.name || ''}`.toLowerCase()
-  if (name.includes('千问') || name.includes('qwen')) return 'qwen'
-  if (name.includes('豆包') || name.includes('doubao')) return 'doubao'
   return `platform-${index}`
 }
 
@@ -190,7 +187,7 @@ onMounted(() => {
       <div class="panel-head">
         <div>
           <h3>团队授权</h3>
-          <p>为每个一级团队分别开关千问、豆包权限。收回后，已托管账号和已发布的部署链接会立即失效。</p>
+          <p>为每个一级团队分别开关部署权限。收回后，已托管账号和已发布的部署链接会立即失效。</p>
         </div>
       </div>
       <div class="toolbar">
