@@ -4,10 +4,13 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import * as wallet from '@/api/wallet'
 import type { SiteItem } from '@/api/wallet'
 
-const loading = ref(false)
-const items = ref<SiteItem[]>([])
+interface SiteWithAgent extends SiteItem {
+  agent_name?: string
+}
 
-const MODE_LABEL: Record<string, string> = { embed: '内嵌', standalone: '独立' }
+const loading = ref(false)
+const items = ref<SiteWithAgent[]>([])
+
 const STATUS_LABEL: Record<string, string> = {
   creating: '建站中',
   active: '运行中',
@@ -33,7 +36,7 @@ async function load() {
   }
 }
 
-async function rebuild(row: SiteItem) {
+async function rebuild(row: SiteWithAgent) {
   try {
     const r = await wallet.rebuildSite(row.id)
     ElMessage[r.ok ? 'success' : 'warning'](r.ok ? '重建完成' : '重建失败：' + (r.error || ''))
@@ -43,7 +46,7 @@ async function rebuild(row: SiteItem) {
   }
 }
 
-async function remove(row: SiteItem) {
+async function remove(row: SiteWithAgent) {
   try {
     await ElMessageBox.confirm(
       `确定删除 ${row.domain} 的站点？Nginx 配置、站点目录和证书都会被清除，且不可恢复。`,
@@ -62,7 +65,7 @@ async function remove(row: SiteItem) {
   }
 }
 
-function openSite(row: SiteItem) {
+function openSite(row: SiteWithAgent) {
   window.open(`https://${row.domain}`, '_blank', 'noopener')
 }
 
@@ -85,8 +88,16 @@ onMounted(load)
           <el-link type="primary" :underline="false" @click="openSite(row)">{{ row.domain }}</el-link>
         </template>
       </el-table-column>
-      <el-table-column label="模式" width="90">
-        <template #default="{ row }">{{ MODE_LABEL[row.mode] || row.mode }}</template>
+      <el-table-column label="绑定客服" width="160">
+        <template #default="{ row }">{{ row.agent_name || '—' }}</template>
+      </el-table-column>
+      <el-table-column label="客服链接" min-width="220">
+        <template #default="{ row }">
+          <el-link v-if="row.embed_url" type="primary" :underline="false" :href="row.embed_url" target="_blank">
+            {{ row.embed_url }}
+          </el-link>
+          <span v-else class="muted">—</span>
+        </template>
       </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }">
@@ -102,10 +113,10 @@ onMounted(load)
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="说明" min-width="200">
+      <el-table-column label="状态说明" min-width="160">
         <template #default="{ row }">
           <span class="err" v-if="row.error">{{ row.error }}</span>
-          <span class="muted" v-else>{{ row.embed_url || '—' }}</span>
+          <span class="muted" v-else>—</span>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="200" fixed="right">

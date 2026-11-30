@@ -115,6 +115,18 @@ export async function fetchMarketOverview(): Promise<{
   return unwrap(data)
 }
 
+export interface TeamAgent {
+  id: number
+  name: string
+  chatSlug: string
+  chatUrl: string
+}
+
+export async function fetchTeamAgents(): Promise<{ items: TeamAgent[] }> {
+  const { data } = await http.get('/team/domain-shop/agents')
+  return unwrap(data)
+}
+
 export async function fetchMarketProducts(params: {
   q?: string
   page?: number
@@ -128,8 +140,7 @@ export async function placeDomainOrder(body: {
   productId: number
   contact?: string
   remark?: string
-  siteMode?: string
-  embedUrl?: string
+  agentId?: number
 }): Promise<{ order: DomainOrder; product: DomainProduct }> {
   const { data } = await http.post('/team/domain-shop/orders', body)
   return unwrap(data)
@@ -139,7 +150,7 @@ export async function placeBatchOrder(body: {
   items: { productId: number }[]
   contact?: string
   remark?: string
-  siteMode?: string
+  agentId?: number
 }): Promise<{
   count: number
   total: number

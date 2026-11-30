@@ -124,6 +124,16 @@ teamRouter.get('/overview', async (req, res) => {
   }
 });
 
+teamRouter.get('/agents', async (req, res) => {
+  try {
+    const user = req.user || {};
+    const items = await shop.listTeamAgents(user.id);
+    res.json({ code: 0, data: { items } });
+  } catch (e) {
+    res.status(500).json({ code: 500, message: e.message });
+  }
+});
+
 teamRouter.get('/products', async (req, res) => {
   try {
     const data = await shop.listProducts({
@@ -141,13 +151,14 @@ teamRouter.get('/products', async (req, res) => {
 teamRouter.post('/orders', async (req, res) => {
   try {
     const user = req.user || {};
-    const { productId, contact, remark } = req.body || {};
+    const { productId, contact, remark, agentId } = req.body || {};
     const r = await shop.createOrder({
       buyerId: user.id,
       buyerUsername: user.username,
       productId: Number(productId),
       contact,
       remark,
+      agentId,
     });
     res.json({ code: 0, data: r });
   } catch (e) {
@@ -166,6 +177,7 @@ teamRouter.post('/orders/batch', async (req, res) => {
       contact: b.contact,
       remark: b.remark,
       siteMode: b.siteMode,
+      agentId: b.agentId,
     });
     res.json({ code: 0, data: r });
   } catch (e) {

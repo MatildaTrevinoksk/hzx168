@@ -390,7 +390,7 @@ async function listOrders(opts = {}) {
  *   3. 建订单（paid）
  *   4. 建站点记录（creating）→ 异步 provision（Nginx + HTTPS）
  */
-async function createOrder({ buyerId, buyerUsername, productId, contact, remark, payMethod = 'balance', embedUrl, siteMode }) {
+async function createOrder({ buyerId, buyerUsername, productId, contact, remark, payMethod = 'balance', embedUrl, siteMode, agentId }) {
   const client = await pool.connect();
   let order = null;
   let product = null;
@@ -404,7 +404,18 @@ async function createOrder({ buyerId, buyerUsername, productId, contact, remark,
     if (!product) throw new Error('域名不存在');
     if (product.status !== 'on_sale') throw new Error('该域名已售出或已下架');
 
-    const mode = (siteMode || product.site_mode || 'embed') === 'standalone' ? 'standalone' : 'embed';
+    let finalSlug = '';
+    let finalUrl = String(embedUrl || '');
+    if (agentId) {
+      const ag = await client.query(
+        "SELECT chat_slug FROM agents WHERE id = $1 AND team_id = $2 AND status = 'enabled'",
+        [Number(agentId), buyerId]
+      );
+      if (!ag.rows[0]) throw new Error('所选客服不存在或已停用');
+      finalSlug = ag.rows[0].chat_slug;
+      finalUrl = `https://hzx168.cc/c/${finalSlug}`;
+    }
+    const mode = 'standalone';
 
     // 扣余额（USDT）
     if (payMethod === 'balance') {
@@ -449,9 +460,9 @@ async function createOrder({ buyerId, buyerUsername, productId, contact, remark,
 
     // 建站点记录
     const st = await client.query(
-      `INSERT INTO user_sites (user_id, domain, product_id, order_id, mode, embed_url, status)
-       VALUES ($1,$2,$3,$4,$5,$6,'creating') RETURNING *`,
-      [buyerId, product.domain, product.id, order.id, mode, String(embedUrl || '')]
+      `INSERT INTO user_sites (user_id, domain, product_id, order_id, mode, embed_url, chat_slug, status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'creating') RETURNING *`,
+      [buyerId, product.domain, product.id, order.id, mode, finalUrl, finalSlug]
     );
     await client.query('UPDATE domain_orders SET site_id = $1 WHERE id = $2', [st.rows[0].id, order.id]);
 
@@ -535,7 +546,24 @@ async function shopOverview() {
  * 批量下单：一次买多个域名，合并扣一次余额。
  * 任何一个域名不可买（已售/下架/不存在）→ 整单失败，不做部分成交。
  */
-async function createOrderBatch({ buyerId, buyerUsername, items = [], contact, remark, siteMode }) {
+/** 团队的客服列表（购买时选择） */
+async function listTeamAgents(teamId) {
+  const r = await pool.query(
+    `SELECT id, name, chat_slug, status
+       FROM agents
+      WHERE team_id = $1 AND status = 'enabled' AND chat_slug <> ''
+      ORDER BY id`,
+    [teamId]
+  );
+  return r.rows.map((x) => ({
+    id: x.id,
+    name: x.name || x.chat_slug,
+    chatSlug: x.chat_slug,
+    chatUrl: `https://hzx168.cc/c/${x.chat_slug}`,
+  }));
+}
+
+async function createOrderBatch({ buyerId, buyerUsername, items = [], contact, remark, siteMode, agentId }) {
   if (!Array.isArray(items) || !items.length) throw new Error('请先选择域名');
   const ids = items.map((x) => Number(x && x.productId !== undefined ? x.productId : x)).filter((x) => Number.isFinite(x));
   if (!ids.length) throw new Error('域名不合法');
@@ -562,7 +590,19 @@ async function createOrderBatch({ buyerId, buyerUsername, items = [], contact, r
     }
 
     const total = products.reduce((sum, p) => sum + Number(p.price), 0);
-    const mode = (siteMode || 'embed') === 'standalone' ? 'standalone' : 'embed';
+
+    let finalSlug = '';
+    let finalUrl = '';
+    if (agentId) {
+      const ag = await client.query(
+        "SELECT chat_slug FROM agents WHERE id = $1 AND team_id = $2 AND status = 'enabled'",
+        [Number(agentId), buyerId]
+      );
+      if (!ag.rows[0]) throw new Error('所选客服不存在或已停用');
+      finalSlug = ag.rows[0].chat_slug;
+      finalUrl = `https://hzx168.cc/c/${finalSlug}`;
+    }
+    const mode = 'standalone';
 
     // 扣余额（一次）
     const cur = await client.query('SELECT balance_usdt FROM users WHERE id = $1 FOR UPDATE', [buyerId]);
@@ -605,9 +645,9 @@ async function createOrderBatch({ buyerId, buyerUsername, items = [], contact, r
       );
 
       const st = await client.query(
-        `INSERT INTO user_sites (user_id, domain, product_id, order_id, mode, embed_url, status)
-         VALUES ($1,$2,$3,$4,$5,$6,'creating') RETURNING *`,
-        [buyerId, product.domain, product.id, ins.rows[0].id, mode, '']
+        `INSERT INTO user_sites (user_id, domain, product_id, order_id, mode, embed_url, chat_slug, status)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'creating') RETURNING *`,
+        [buyerId, product.domain, product.id, ins.rows[0].id, mode, finalUrl, finalSlug]
       );
       await client.query('UPDATE domain_orders SET site_id = $1 WHERE id = $2', [st.rows[0].id, ins.rows[0].id]);
 
@@ -657,6 +697,7 @@ module.exports = {
   listOrders,
   createOrder,
   createOrderBatch,
+  listTeamAgents,
   updateOrderStatus,
   shopOverview,
 };

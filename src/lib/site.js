@@ -258,7 +258,11 @@ async function destroy(siteId) {
 
 async function listByUser(userId) {
   const r = await pool.query(
-    'SELECT * FROM user_sites WHERE user_id = $1 AND status <> $2 ORDER BY id DESC',
+    `SELECT s.*, a.name AS agent_name
+       FROM user_sites s
+       LEFT JOIN agents a ON a.chat_slug = s.chat_slug AND a.team_id = s.user_id
+      WHERE s.user_id = $1 AND s.status <> $2
+      ORDER BY s.id DESC`,
     [userId, 'deleted']
   );
   return r.rows;
@@ -266,8 +270,9 @@ async function listByUser(userId) {
 
 async function listAll() {
   const r = await pool.query(
-    `SELECT s.*, u.username FROM user_sites s
+    `SELECT s.*, u.username, a.name AS agent_name FROM user_sites s
      LEFT JOIN users u ON u.id = s.user_id
+     LEFT JOIN agents a ON a.chat_slug = s.chat_slug AND a.team_id = s.user_id
      WHERE s.status <> 'deleted' ORDER BY s.id DESC LIMIT 500`
   );
   return r.rows;

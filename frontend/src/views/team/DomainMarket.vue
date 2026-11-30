@@ -15,12 +15,23 @@ const pageSize = 24
 const q = ref('')
 const overview = ref<any>(null)
 const myBalance = ref(0)
+const agents = ref<api.TeamAgent[]>([])
+const pickedAgentId = ref<number | undefined>(undefined)
+
+async function loadAgents() {
+  try {
+    const r = await api.fetchTeamAgents()
+    agents.value = r.items
+    if (!pickedAgentId.value && r.items.length) pickedAgentId.value = r.items[0].id
+  } catch {
+    agents.value = []
+  }
+}
 const picked = ref<number[]>([])
 const batch = reactive({
   visible: false,
   contact: '',
   remark: '',
-  siteMode: 'embed' as 'embed' | 'standalone',
   submitting: false,
 })
 
@@ -42,7 +53,6 @@ function openBatch() {
   if (!picked.value.length) return ElMessage.warning('请先选择域名')
   batch.contact = ''
   batch.remark = ''
-  batch.siteMode = 'embed'
   batch.visible = true
 }
 
@@ -50,11 +60,12 @@ async function submitBatch() {
   if (!batch.contact.trim()) return ElMessage.warning('请填联系方式')
   batch.submitting = true
   try {
+    if (!pickedAgentId.value) return ElMessage.warning('请先选择客服')
     const r = await api.placeBatchOrder({
       items: picked.value.map((id) => ({ productId: id })),
       contact: batch.contact.trim(),
       remark: batch.remark.trim(),
-      siteMode: batch.siteMode,
+      agentId: pickedAgentId.value,
     })
     batch.visible = false
     picked.value = []
@@ -110,7 +121,6 @@ const buy = reactive({
   product: null as DomainProduct | null,
   contact: '',
   remark: '',
-  siteMode: 'embed' as 'embed' | 'standalone',
   submitting: false,
 })
 
@@ -118,7 +128,6 @@ function openBuy(p: DomainProduct) {
   buy.product = p
   buy.contact = ''
   buy.remark = ''
-  buy.siteMode = (p.site_mode === 'standalone' ? 'standalone' : 'embed')
   buy.visible = true
 }
 
@@ -127,11 +136,12 @@ async function confirmBuy() {
   if (!buy.contact.trim()) return ElMessage.warning('请填联系方式，方便交付')
   buy.submitting = true
   try {
+    if (!pickedAgentId.value) return ElMessage.warning('请先选择客服')
     const r = await api.placeDomainOrder({
       productId: buy.product.id,
       contact: buy.contact.trim(),
       remark: buy.remark.trim(),
-      siteMode: buy.siteMode,
+      agentId: pickedAgentId.value,
     })
     buy.visible = false
     ElMessage.success(`下单成功，订单号 ${r.order.order_no}`)
@@ -167,6 +177,7 @@ function copyOrderNo(no: string) {
 }
 
 onMounted(() => {
+  loadAgents()
   loadBalance()
   loadOverview()
   loadProducts()
@@ -282,11 +293,10 @@ onMounted(() => {
         </el-table-column>
       </el-table>
       <el-form label-width="76px">
-        <el-form-item label="建站模式">
-          <el-radio-group v-model="batch.siteMode">
-            <el-radio value="embed">内嵌客服</el-radio>
-            <el-radio value="standalone">独立跳转</el-radio>
-          </el-radio-group>
+        <el-form-item label="分配给客服">
+          <el-select v-model="pickedAgentId" placeholder="选择客服" style="width: 100%">
+            <el-option v-for="a in agents" :key="a.id" :label="a.name" :value="a.id" />
+          </el-select>
         </el-form-item>
         <el-form-item label="联系方式">
           <el-input v-model="batch.contact" placeholder="邮箱 / TG / 微信" />
@@ -317,11 +327,13 @@ onMounted(() => {
         <div class="buy-row"><span>价格</span><strong class="price">{{ Number(buy.product.price).toFixed(2) }} 元</strong></div>
       </div>
       <el-form label-width="76px" style="margin-top: 14px">
-        <el-form-item label="建站模式">
-          <el-radio-group v-model="buy.siteMode">
-            <el-radio value="embed">内嵌客服（iframe）</el-radio>
-            <el-radio value="standalone">独立跳转</el-radio>
-          </el-radio-group>
+        <el-form-item label="分配给客服">
+          <el-select v-model="pickedAgentId" placeholder="选择客服，建站后域名直接打开该客服页" style="width: 100%">
+            <el-option v-for="a in agents" :key="a.id" :label="a.name" :value="a.id">
+              <span>{{ a.name }}</span>
+              <span class="agent-url">{{ a.chatUrl }}</span>
+            </el-option>
+          </el-select>
         </el-form-item>
         <el-form-item label="联系方式">
           <el-input v-model="buy.contact" placeholder="邮箱 / TG / 微信，方便交付" />
@@ -352,6 +364,7 @@ h1 { font-size: 18px; margin: 0 0 6px; }
 .bal-tip strong { font-size: 16px; color: #1f2d3d; }
 .bal-tip strong.ok { color: #2aa76a; }
 .warn { color: #e2483d; }
+.agent-url { float: right; color: #8a97a6; font-size: 12px; margin-left: 12px; }
 .batch-summary { display: flex; gap: 20px; font-size: 13px; color: #6b7c7c; padding: 4px 0; }
 .batch-summary b { color: #1f2d3d; font-size: 15px; }
 .batch-summary b.price { color: #e2483d; }
