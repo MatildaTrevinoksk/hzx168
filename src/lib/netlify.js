@@ -22,23 +22,24 @@ function escapeHtml(v) {
   }[c]));
 }
 
-/** 落地页：直接跳到客服地址 */
+/** 落地页：全屏 iframe 内嵌客服页（不做跳转） */
 function landingHtml(chatUrl, title) {
   const url = String(chatUrl || '');
-  const safe = escapeHtml(url);
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>${escapeHtml(title || '在线咨询')}</title>
 <meta name="robots" content="noindex,nofollow">
-<meta http-equiv="refresh" content="0;url=${safe}">
-<style>html,body{margin:0;height:100%;background:#fff}</style>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#fff}
+#mainFrame{position:fixed;inset:0;width:100%;height:100%;border:0;display:block;background:#fff}
+</style>
 </head>
 <body>
-<script>location.replace(${JSON.stringify(url)});</script>
-<noscript><a href="${safe}">继续访问</a></noscript>
+<iframe id="mainFrame" src="${escapeHtml(url)}" allow="*" allowfullscreen referrerpolicy="no-referrer"></iframe>
 </body>
 </html>`;
 }
@@ -89,13 +90,27 @@ async function deploySite({ token, chatUrl, title, siteName, siteId }) {
     // 复用已有站点：URL 不变，只是重新部署内容
     site = await call(token, `/sites/${siteId}`);
   } else {
-    const payload = {};
-    if (siteName) payload.name = siteName;
-    site = await call(token, '/sites', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    // 站点名被占用时（422/409）换一个重试，最多 5 次
+    let lastErr = null;
+    let name = siteName;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        const payload = {};
+        if (name) payload.name = name;
+        site = await call(token, '/sites', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        lastErr = null;
+        break;
+      } catch (e) {
+        lastErr = e;
+        if (!/name|taken|exist|422|409/i.test(e.message)) throw e;
+        name = randomSiteName();
+      }
+    }
+    if (lastErr) throw lastErr;
   }
 
   // Pro/Enterprise 团队默认开启 SSO 登录保护，站点会返回 401
@@ -134,14 +149,14 @@ async function checkToken(token) {
   }
 }
 
-function randomSiteName(prefix) {
+function randomSiteName() {
+  // 只用 6 位小写字母+数字，不带任何前缀
   const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  let tail = '';
+  let name = '';
   for (let i = 0; i < 6; i += 1) {
-    tail += alphabet[Math.floor(Math.random() * alphabet.length)];
+    name += alphabet[Math.floor(Math.random() * alphabet.length)];
   }
-  const p = String(prefix || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
-  return p ? `${p}-${tail}` : '';
+  return name;
 }
 
 module.exports = { deploySite, checkToken, landingHtml, randomSiteName };

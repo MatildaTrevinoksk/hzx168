@@ -942,15 +942,9 @@ async function publishLinkToNetlify(linkId, options = {}) {
   try {
     // mode='new' 强制建新站点；默认复用已有站点（URL 不变，只更新内容）
     const reuseSiteId = options.mode === 'new' ? '' : row.netlify_site_id || '';
+    // 站点名只要 6 位随机字符，不带前缀
     let siteName = '';
-    if (!reuseSiteId) {
-      const extra = (platform && platform.extra) || {};
-      const prefixes = Array.isArray(extra.sitePrefixes) && extra.sitePrefixes.length
-        ? extra.sitePrefixes
-        : ['hzx'];
-      const prefix = prefixes[Math.floor(Math.random() * prefixes.length)];
-      siteName = netlify.randomSiteName(prefix);
-    }
+    if (!reuseSiteId) siteName = netlify.randomSiteName();
     const result = await netlify.deploySite({
       token,
       chatUrl: row.chat_url,
