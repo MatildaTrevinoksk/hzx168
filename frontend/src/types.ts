@@ -33,6 +33,8 @@ export interface PublicUser {
   welcomeAvatarThumb?: string
   welcomeAvatarOriginal?: string
   platformGrants?: string[]
+  balanceUsdt?: number
+  balanceCny?: number
 }
 
 export interface AuthPayload {

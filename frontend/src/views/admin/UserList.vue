@@ -26,6 +26,55 @@ const remarkRules: FormRules = {
   remark: [{ max: 200, message: '备注不超过 200 个字', trigger: 'blur' }],
 }
 
+const balanceVisible = ref(false)
+const balanceSaving = ref(false)
+const balanceForm = reactive({
+  id: 0,
+  username: '',
+  current: 0,
+  mode: 'add' as 'add' | 'sub' | 'set',
+  amount: 0,
+  remark: '',
+})
+
+function openBalance(user: PublicUser) {
+  balanceForm.id = user.id
+  balanceForm.username = user.username
+  balanceForm.current = Number(user.balanceUsdt || 0)
+  balanceForm.mode = 'add'
+  balanceForm.amount = 0
+  balanceForm.remark = ''
+  balanceVisible.value = true
+}
+
+async function saveBalance() {
+  if (!(balanceForm.amount > 0)) return ElMessage.warning('请输入金额')
+  const cur = Number(balanceForm.current)
+  let delta = 0
+  if (balanceForm.mode === 'add') delta = balanceForm.amount
+  else if (balanceForm.mode === 'sub') delta = -balanceForm.amount
+  else delta = balanceForm.amount - cur
+
+  if (delta === 0) return ElMessage.warning('金额没有变化')
+  if (cur + delta < 0) return ElMessage.warning('扣减后余额会变成负数')
+
+  balanceSaving.value = true
+  try {
+    const { data } = await (await import('@/api/http')).http.post(
+      `/admin/wallet/balance/${balanceForm.id}/adjust`,
+      { currency: 'USDT', amount: delta, remark: balanceForm.remark || '管理员调整' },
+    )
+    const r = (data && data.data) || {}
+    ElMessage.success(`已调整，当前余额 ${Number(r.balance || 0).toFixed(2)} USDT`)
+    balanceVisible.value = false
+    await load()
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '调整失败')
+  } finally {
+    balanceSaving.value = false
+  }
+}
+
 const quotaVisible = ref(false)
 const quotaSaving = ref(false)
 const quotaForm = reactive({
@@ -210,6 +259,7 @@ onMounted(load)
             </el-button>
             <el-button type="primary" link @click="openRemark(row)">备注</el-button>
             <el-button type="primary" link @click="openQuota(row)">坐席</el-button>
+            <el-button type="success" link @click="openBalance(row)">余额</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -224,6 +274,7 @@ onMounted(load)
             </el-tag>
           </div>
           <p>坐席数量：{{ formatSeatQuota(row.seatQuota) }}</p>
+          <p>余额：{{ Number(row.balanceUsdt || 0).toFixed(2) }} USDT</p>
           <p>备注：{{ row.remark || '—' }}</p>
           <p>注册时间：{{ formatTime(row.createdAt) }}</p>
           <div class="user-card-actions">
@@ -232,6 +283,7 @@ onMounted(load)
             </el-button>
             <el-button type="primary" plain @click="openRemark(row)">备注</el-button>
             <el-button @click="openQuota(row)">坐席</el-button>
+            <el-button type="success" plain @click="openBalance(row)">余额</el-button>
           </div>
         </el-card>
       </div>
@@ -295,10 +347,55 @@ onMounted(load)
         <el-button type="primary" :loading="quotaSaving" @click="saveQuota">保存</el-button>
       </template>
     </el-dialog>
+    <el-dialog v-model="balanceVisible" title="调整余额" width="440px">
+      <div class="bal-head">
+        <span>用户</span>
+        <strong>{{ balanceForm.username }}</strong>
+        <span class="bal-cur">当前 {{ balanceForm.current.toFixed(2) }} USDT</span>
+      </div>
+      <el-radio-group v-model="balanceForm.mode" style="margin: 12px 0">
+        <el-radio value="add">增加</el-radio>
+        <el-radio value="sub">扣减</el-radio>
+        <el-radio value="set">设为</el-radio>
+      </el-radio-group>
+      <el-form label-width="70px">
+        <el-form-item :label="balanceForm.mode === 'set' ? '目标值' : '金额'">
+          <el-input-number v-model="balanceForm.amount" :min="0" :precision="2" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="balanceForm.remark" placeholder="选填，会记入流水" />
+        </el-form-item>
+      </el-form>
+      <p class="bal-preview">
+        调整后余额：
+        <strong>
+          {{
+            balanceForm.mode === 'add'
+              ? (balanceForm.current + balanceForm.amount).toFixed(2)
+              : balanceForm.mode === 'sub'
+                ? (balanceForm.current - balanceForm.amount).toFixed(2)
+                : balanceForm.amount.toFixed(2)
+          }} USDT
+        </strong>
+      </p>
+      <template #footer>
+        <el-button @click="balanceVisible = false">取消</el-button>
+        <el-button type="primary" :loading="balanceSaving" @click="saveBalance">确认调整</el-button>
+      </template>
+    </el-dialog>
+
   </div>
 </template>
 
 <style scoped>
+.bal-head { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #6b7c7c; }
+.bal-head strong { color: #1f2d3d; }
+.bal-cur { margin-left: auto; color: #2aa76a; font-weight: 600; }
+.bal-preview { margin: 8px 0 0; font-size: 13px; color: #6b7c7c; }
+.bal-preview strong { color: #e2483d; font-size: 15px; }
+.bal-ok { color: #2aa76a; font-weight: 600; }
+.bal-zero { color: #b8c2cc; }
+
 .page {
   max-width: 1120px;
   width: 100%;

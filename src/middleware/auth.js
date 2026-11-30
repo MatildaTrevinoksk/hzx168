@@ -45,6 +45,8 @@ function publicUser(row) {
   };
   if (row.role === 'user') {
     data.seatQuota = row.seat_quota;
+    data.balanceUsdt = Number(row.balance_usdt || 0);
+    data.balanceCny = Number(row.balance_cny || 0);
     data.csNickname = row.cs_nickname || '';
     data.csAvatar = publicAvatar(row.cs_avatar || '');
     data.csAvatarOriginal = publicAvatarOriginal(row.cs_avatar || '');
