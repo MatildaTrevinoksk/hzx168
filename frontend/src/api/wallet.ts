@@ -33,6 +33,13 @@ export interface UsdtOrder {
   paid_at: string | null
 }
 
+export interface TeamAgent {
+  id: number
+  name: string
+  chatSlug: string
+  chatUrl: string
+}
+
 export interface SiteItem {
   id: number
   user_id: number
@@ -89,6 +96,21 @@ export async function fetchUsdtOrders(params: {
 
 export async function claimUsdtOrder(orderId: number, txid: string): Promise<any> {
   const { data } = await http.post('/team/wallet/usdt/claim', { orderId, txid })
+  return unwrap(data)
+}
+
+export async function bindSiteAgent(siteId: number, agentId: number): Promise<{ site: SiteItem; agentName: string }> {
+  const { data } = await http.post(`/team/sites/${siteId}/bind`, { agentId })
+  return unwrap(data)
+}
+
+export async function buildSite(siteId: number): Promise<{ ok: boolean; ssl?: boolean; error?: string }> {
+  const { data } = await http.post(`/team/sites/${siteId}/build`, {}, { timeout: 240000 })
+  return unwrap(data)
+}
+
+export async function batchDeleteSites(ids: number[]): Promise<{ deleted: number; skipped: number; details: any[] }> {
+  const { data } = await http.post('/team/sites/batch-delete', { ids }, { timeout: 120000 })
   return unwrap(data)
 }
 

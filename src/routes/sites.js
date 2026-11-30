@@ -15,6 +15,33 @@ teamRouter.get('/', async (req, res) => {
   }
 });
 
+teamRouter.post('/:id/bind', async (req, res) => {
+  try {
+    const r = await site.bindAgent(Number(req.params.id), req.user.id, (req.body || {}).agentId);
+    res.json({ code: 0, data: r });
+  } catch (e) {
+    res.status(400).json({ code: 400, message: e.message });
+  }
+});
+
+teamRouter.post('/:id/build', async (req, res) => {
+  try {
+    const r = await site.build(Number(req.params.id), req.user.id);
+    res.json({ code: 0, data: r });
+  } catch (e) {
+    res.status(400).json({ code: 400, message: e.message });
+  }
+});
+
+teamRouter.post('/batch-delete', async (req, res) => {
+  try {
+    const r = await site.batchDestroy((req.body || {}).ids || [], req.user.id);
+    res.json({ code: 0, data: r });
+  } catch (e) {
+    res.status(400).json({ code: 400, message: e.message });
+  }
+});
+
 teamRouter.post('/:id/rebuild', async (req, res) => {
   try {
     const r = await site.provision(Number(req.params.id));

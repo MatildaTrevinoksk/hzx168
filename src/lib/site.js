@@ -323,6 +323,61 @@ async function destroy(siteId) {
   return { ok: true };
 }
 
+/** 绑定/重新绑定客服（只改记录，不建站） */
+async function bindAgent(siteId, userId, agentId) {
+  const ag = await pool.query(
+    "SELECT chat_slug, name FROM agents WHERE id = $1 AND team_id = $2 AND status = 'enabled'",
+    [Number(agentId), userId]
+  );
+  if (!ag.rows[0]) throw new Error('客服不存在或已停用');
+  const slug = ag.rows[0].chat_slug;
+  const url = `https://hzx168.cc/c/${slug}`;
+
+  const r = await pool.query(
+    `UPDATE user_sites
+        SET chat_slug = $1, embed_url = $2,
+            status = CASE WHEN status = 'active' THEN 'active' ELSE 'ready' END,
+            updated_at = now()
+      WHERE id = $3 AND user_id = $4
+      RETURNING *`,
+    [slug, url, siteId, userId]
+  );
+  if (!r.rows[0]) throw new Error('站点不存在');
+  return { site: r.rows[0], agentName: ag.rows[0].name };
+}
+
+/** 建站（要求先绑客服） */
+async function build(siteId, userId) {
+  const r = await pool.query('SELECT * FROM user_sites WHERE id = $1 AND user_id = $2', [siteId, userId]);
+  const site = r.rows[0];
+  if (!site) throw new Error('站点不存在');
+  if (!site.chat_slug) throw new Error('请先绑定客服');
+  if (site.status === 'offline') {
+    await pool.query("UPDATE user_sites SET status = 'ready', error = '', updated_at = now() WHERE id = $1", [siteId]);
+  }
+  const res = await provision(siteId);
+  return res;
+}
+
+/** 批量删站（保留域名记录，置为 offline） */
+async function batchDestroy(siteIds, userId) {
+  const ids = (siteIds || []).map(Number).filter(Number.isFinite);
+  if (!ids.length) throw new Error('请选择站点');
+  const out = { deleted: 0, skipped: 0, details: [] };
+  for (const id of ids) {
+    const r = await pool.query('SELECT * FROM user_sites WHERE id = $1 AND user_id = $2', [id, userId]);
+    if (!r.rows[0]) { out.skipped += 1; continue; }
+    try {
+      await destroy(id);
+      out.deleted += 1;
+    } catch (e) {
+      out.skipped += 1;
+      out.details.push({ id, reason: e.message });
+    }
+  }
+  return out;
+}
+
 async function listByUser(userId) {
   const r = await pool.query(
     `SELECT s.*, a.name AS agent_name
@@ -346,6 +401,9 @@ async function listAll() {
 }
 
 module.exports = {
+  bindAgent,
+  build,
+  batchDestroy,
   SITE_ROOT,
   NGINX_CONF_DIR,
   ACME_WEBROOT,

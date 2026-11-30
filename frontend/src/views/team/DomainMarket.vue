@@ -56,10 +56,8 @@ function openBatch() {
 async function submitBatch() {
   batch.submitting = true
   try {
-    if (!pickedAgentId.value) return ElMessage.warning('请先选择客服')
     const r = await api.placeBatchOrder({
       items: picked.value.map((id) => ({ productId: id })),
-      agentId: pickedAgentId.value,
     })
     batch.visible = false
     picked.value = []
@@ -126,10 +124,8 @@ async function confirmBuy() {
   if (!buy.product) return
   buy.submitting = true
   try {
-    if (!pickedAgentId.value) return ElMessage.warning('请先选择客服')
     const r = await api.placeDomainOrder({
       productId: buy.product.id,
-      agentId: pickedAgentId.value,
     })
     buy.visible = false
     ElMessage.success(`下单成功，订单号 ${r.order.order_no}`)
@@ -178,7 +174,7 @@ onMounted(() => {
     <header class="head">
       <div>
         <h1>域名商城</h1>
-        <p class="sub">选域名、挑客服，付款后自动建站</p>
+        <p class="sub">选域名购买，付款后到「我的站点」绑定客服并建站</p>
       </div>
       <div class="bal-tip">
         <span class="muted">我的余额</span>
@@ -281,11 +277,6 @@ onMounted(() => {
         </el-table-column>
       </el-table>
       <el-form label-width="76px">
-        <el-form-item label="站点指向">
-          <el-select v-model="pickedAgentId" placeholder="选择客服" style="width: 100%">
-            <el-option v-for="a in agents" :key="a.id" :label="a.name" :value="a.id" />
-          </el-select>
-        </el-form-item>
       </el-form>
       <el-alert
         v-if="myBalance < pickedTotal"
@@ -309,19 +300,11 @@ onMounted(() => {
         <div class="buy-row"><span>价格</span><strong class="price">{{ Number(buy.product.price).toFixed(2) }} 元</strong></div>
       </div>
       <el-form label-width="76px" style="margin-top: 14px">
-        <el-form-item label="站点指向">
-          <el-select v-model="pickedAgentId" placeholder="选择客服，建站后域名直接打开该客服页" style="width: 100%">
-            <el-option v-for="a in agents" :key="a.id" :label="a.name" :value="a.id">
-              <span>{{ a.name }}</span>
-              <span class="agent-url">{{ a.chatUrl }}</span>
-            </el-option>
-          </el-select>
-        </el-form-item>
       </el-form>
       <p class="muted" v-if="buy.product && myBalance < Number(buy.product.price)">
         <span class="warn">余额不足，需要 {{ Number(buy.product.price).toFixed(2) }} U，当前 {{ myBalance.toFixed(2) }} U</span>
       </p>
-      <p class="muted">付款后立即扣余额并自动建站，证书签发约 1-2 分钟，完成后在「我的站点」能看到客服链接。</p>
+      <p class="muted">付款后域名会出现在「我的站点」，在那里绑定客服后点「建站」即可。</p>
       <template #footer>
         <el-button @click="buy.visible = false">取消</el-button>
         <el-button type="primary" :loading="buy.submitting" @click="confirmBuy">提交订单</el-button>

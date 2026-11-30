@@ -404,17 +404,9 @@ async function createOrder({ buyerId, buyerUsername, productId, contact, remark,
     if (!product) throw new Error('域名不存在');
     if (product.status !== 'on_sale') throw new Error('该域名已售出或已下架');
 
-    let finalSlug = '';
-    let finalUrl = String(embedUrl || '');
-    if (agentId) {
-      const ag = await client.query(
-        "SELECT chat_slug FROM agents WHERE id = $1 AND team_id = $2 AND status = 'enabled'",
-        [Number(agentId), buyerId]
-      );
-      if (!ag.rows[0]) throw new Error('所选客服不存在或已停用');
-      finalSlug = ag.rows[0].chat_slug;
-      finalUrl = `https://hzx168.cc/c/${finalSlug}`;
-    }
+    // 购买时不绑定客服，也不立刻建站：统一落到「我的站点」，由用户自己绑客服 + 建站
+    const finalSlug = '';
+    const finalUrl = '';
     const mode = 'standalone';
 
     // 扣余额（USDT）
@@ -461,20 +453,12 @@ async function createOrder({ buyerId, buyerUsername, productId, contact, remark,
     // 建站点记录
     const st = await client.query(
       `INSERT INTO user_sites (user_id, domain, product_id, order_id, mode, embed_url, chat_slug, status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'creating') RETURNING *`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'pending') RETURNING *`,
       [buyerId, product.domain, product.id, order.id, mode, finalUrl, finalSlug]
     );
     await client.query('UPDATE domain_orders SET site_id = $1 WHERE id = $2', [st.rows[0].id, order.id]);
 
     await client.query('COMMIT');
-
-    // 异步建站（不阻塞响应）
-    const siteId = st.rows[0].id;
-    setImmediate(() => {
-      siteLib.provision(siteId).catch((e) => {
-        console.error('[site] provision failed', siteId, e.message);
-      });
-    });
 
     return { order, product, site: st.rows[0], pay: payInfo };
   } catch (e) {
@@ -591,17 +575,8 @@ async function createOrderBatch({ buyerId, buyerUsername, items = [], contact, r
 
     const total = products.reduce((sum, p) => sum + Number(p.price), 0);
 
-    let finalSlug = '';
-    let finalUrl = '';
-    if (agentId) {
-      const ag = await client.query(
-        "SELECT chat_slug FROM agents WHERE id = $1 AND team_id = $2 AND status = 'enabled'",
-        [Number(agentId), buyerId]
-      );
-      if (!ag.rows[0]) throw new Error('所选客服不存在或已停用');
-      finalSlug = ag.rows[0].chat_slug;
-      finalUrl = `https://hzx168.cc/c/${finalSlug}`;
-    }
+    const finalSlug = '';
+    const finalUrl = '';
     const mode = 'standalone';
 
     // 扣余额（一次）
@@ -646,7 +621,7 @@ async function createOrderBatch({ buyerId, buyerUsername, items = [], contact, r
 
       const st = await client.query(
         `INSERT INTO user_sites (user_id, domain, product_id, order_id, mode, embed_url, chat_slug, status)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'creating') RETURNING *`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'pending') RETURNING *`,
         [buyerId, product.domain, product.id, ins.rows[0].id, mode, finalUrl, finalSlug]
       );
       await client.query('UPDATE domain_orders SET site_id = $1 WHERE id = $2', [st.rows[0].id, ins.rows[0].id]);
@@ -655,16 +630,6 @@ async function createOrderBatch({ buyerId, buyerUsername, items = [], contact, r
     }
 
     await client.query('COMMIT');
-
-    // 异步建站
-    for (const c of created) {
-      const siteId = c.site.id;
-      setImmediate(() => {
-        siteLib.provision(siteId).catch((e) => {
-          console.error('[site] provision failed', siteId, e.message);
-        });
-      });
-    }
 
     return {
       count: created.length,
