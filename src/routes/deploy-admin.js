@@ -26,6 +26,7 @@ router.put('/deploy-platforms/:code', async (req, res) => {
     const result = await updatePlatform(req.params.code, {
       name: req.body && req.body.name,
       status: req.body && req.body.status,
+      appSecret: req.body && req.body.appSecret,
     });
     if (result.error) return res.status(result.error).json({ code: result.error, message: result.message });
     res.json({ code: 0, message: '已保存', data: publicPlatform(result.row) });

@@ -37,6 +37,28 @@ function hasGrant(user: PublicUser, code: string) {
   return (user.platformGrants || []).includes(code)
 }
 
+const netlifyToken = ref('')
+const savingNetlify = ref(false)
+
+async function saveNetlifyToken() {
+  const t = netlifyToken.value.trim()
+  if (!t) {
+    ElMessage.warning('请先填写 Netlify Token')
+    return
+  }
+  savingNetlify.value = true
+  try {
+    await deployApi.updateAdminPlatform('netlify', { appSecret: t })
+    netlifyToken.value = ''
+    await loadPlatforms()
+    ElMessage.success('Netlify Token 已保存')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '保存失败')
+  } finally {
+    savingNetlify.value = false
+  }
+}
+
 async function loadPlatforms() {
   loadingPlatforms.value = true
   try {
@@ -118,6 +140,29 @@ onMounted(() => {
     <div class="platform-grid" v-loading="loadingPlatforms">
       <el-card v-for="(row, index) in platforms" :key="platformCode(row, index)" shadow="never" class="platform-card">
         <h3>{{ row.name }}</h3>
+        <template v-if="platformCode(row, index) === 'netlify'">
+          <p class="token-state">
+            {{ row.hasSecret ? 'Token 已配置' : '尚未配置 Token' }}
+          </p>
+          <el-input
+            v-model="netlifyToken"
+            placeholder="Netlify Personal Access Token"
+            show-password
+            clearable
+          />
+          <el-button
+            type="primary"
+            size="small"
+            :loading="savingNetlify"
+            style="margin-top: 8px"
+            @click="saveNetlifyToken"
+          >
+            保存 Token
+          </el-button>
+          <p class="token-hint">
+            app.netlify.com → User settings → Applications → Personal access tokens → New access token
+          </p>
+        </template>
       </el-card>
     </div>
     <el-empty v-if="!loadingPlatforms && !platforms.length" description="暂无部署接口" />
@@ -302,4 +347,6 @@ h3 {
     max-width: none;
   }
 }
+.token-state { margin: 6px 0; font-size: 12px; color: #0e8f82; }
+.token-hint { margin: 6px 0 0; font-size: 11px; color: #8a97a6; line-height: 1.4; word-break: break-all; }
 </style>

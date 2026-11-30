@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { pool } = require('../db/pool');
+const netlify = require('./netlify');
 const { slug } = require('../db/migrate');
 const { PUBLIC_ORIGIN, chatUrl, withAgentDomain } = require('./cs');
 const qwen = require('./qwen');
@@ -33,6 +34,7 @@ function publicPlatform(row) {
     code: row.code,
     name: row.name,
     status: row.status,
+    hasSecret: Boolean(row.app_secret),
     updatedAt: row.updated_at,
   };
 }
@@ -96,6 +98,7 @@ function publicLink(row, { granted = true } = {}) {
     publicId: row.public_id,
     embedUrl: row.embed_url || embedUrl(row.public_id),
     qwenShareUrl: row.qwen_share_url || '',
+    netlifyUrl: row.netlify_url || '',
     qwenSessionUrl: row.qwen_session_id ? `https://www.qianwen.com/chat/${row.qwen_session_id}` : '',
     publishStatus: row.publish_status || 'idle',
     publishError: row.publish_error || '',
@@ -141,6 +144,14 @@ async function updatePlatform(code, patch) {
     }
     params.push(patch.status);
     fields.push(`status = $${params.length}`);
+  }
+  if (patch.appSecret !== undefined) {
+    params.push(String(patch.appSecret).slice(0, 500));
+    fields.push(`app_secret = $${params.length}`);
+  }
+  if (patch.extra !== undefined) {
+    params.push(JSON.stringify(patch.extra));
+    fields.push(`extra = $${params.length}::jsonb`);
   }
   if (!fields.length) return { row: current };
   params.push(code);
@@ -912,6 +923,49 @@ async function publishLinkToQwen(linkId) {
   }
 }
 
+async function publishLinkToNetlify(linkId) {
+  const { rows } = await pool.query(`SELECT * FROM deploy_links WHERE id = $1`, [linkId]);
+  const row = rows[0];
+  if (!row) throw new Error('部署链接不存在');
+
+  const platform = await getPlatform('netlify');
+  if (!platform) throw new Error('Netlify 平台未配置');
+  if (platform.status !== 'enabled') throw new Error('Netlify 平台已停用');
+  const token = platform.app_secret || '';
+  if (!token) throw new Error('未配置 Netlify Token，请先在后台填写');
+
+  await pool.query(
+    `UPDATE deploy_links SET publish_status='publishing', publish_error='', updated_at=NOW() WHERE id=$1`,
+    [linkId]
+  );
+
+  try {
+    const result = await netlify.deploySite({
+      token,
+      chatUrl: row.chat_url,
+      title: row.title || '在线咨询',
+    });
+    await pool.query(
+      `UPDATE deploy_links
+          SET netlify_site_id=$1, netlify_url=$2,
+              publish_status='published', publish_error='',
+              published_to_platform_at=NOW(), updated_at=NOW()
+        WHERE id=$3`,
+      [result.siteId, result.url, linkId]
+    );
+    console.log('[deploy] netlify published link=' + linkId + ' ' + result.url);
+    return { url: result.url, siteId: result.siteId };
+  } catch (err) {
+    await pool
+      .query(
+        `UPDATE deploy_links SET publish_status='failed', publish_error=$1, updated_at=NOW() WHERE id=$2`,
+        [String((err && err.message) || err).slice(0, 250), linkId]
+      )
+      .catch(() => {});
+    throw err;
+  }
+}
+
 async function createLink(teamId, input, actor) {
   const hostedAccountId = Number(input.hostedAccountId);
   if (!Number.isInteger(hostedAccountId)) return { error: 400, message: '请选择托管账号' };
@@ -953,6 +1007,12 @@ async function createLink(teamId, input, actor) {
   if (account.platform === 'qwen') {
     publishLinkToQwen(rows[0].id).catch((err) => {
       console.error('[deploy] auto publish failed link=' + rows[0].id + ':', err && err.message);
+    });
+  }
+
+  if (account.platform === 'netlify') {
+    publishLinkToNetlify(rows[0].id).catch((err) => {
+      console.error('[deploy] netlify publish failed link=' + rows[0].id + ':', err && err.message);
     });
   }
 
@@ -1300,6 +1360,7 @@ module.exports = {
   syncQwenSession,
   startSessionSync,
   publishLinkToQwen,
+  publishLinkToNetlify,
   getSessionForTeam,
   getSessionByTicket,
   sessionPublicView,

@@ -1,0 +1,116 @@
+'use strict';
+
+/**
+ * Netlify 部署：把一段落地 HTML 发布成一个 netlify.app 站点。
+ *
+ * 依赖：deploy_platforms.app_secret 里存 Netlify Personal Access Token
+ *   Token 获取：app.netlify.com → User settings → Applications
+ *              → Personal access tokens → New access token
+ *
+ * API：
+ *   POST /api/v1/sites                创建站点
+ *   POST /api/v1/sites/:id/deploys    上传 zip 部署
+ */
+
+const JSZip = require('jszip');
+
+const API = 'https://api.netlify.com/api/v1';
+
+function escapeHtml(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+/** 落地页：直接跳到客服地址 */
+function landingHtml(chatUrl, title) {
+  const url = String(chatUrl || '');
+  const safe = escapeHtml(url);
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>${escapeHtml(title || '在线咨询')}</title>
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="refresh" content="0;url=${safe}">
+<style>html,body{margin:0;height:100%;background:#fff}</style>
+</head>
+<body>
+<script>location.replace(${JSON.stringify(url)});</script>
+<noscript><a href="${safe}">继续访问</a></noscript>
+</body>
+</html>`;
+}
+
+async function call(token, path, options = {}) {
+  const res = await fetch(API + path, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(options.headers || {}),
+    },
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(`Netlify ${res.status}: ${text.slice(0, 180)}`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch (_) {
+    return {};
+  }
+}
+
+/**
+ * @param {object} p
+ * @param {string} p.token     Netlify PAT
+ * @param {string} p.chatUrl   要跳转的目标地址
+ * @param {string} [p.title]   页面标题
+ * @param {string} [p.siteName] 站点名（可选，重复会失败，建议留空）
+ * @returns {Promise<{siteId:string,url:string,deployId:string}>}
+ */
+async function deploySite({ token, chatUrl, title, siteName }) {
+  if (!token) throw new Error('未配置 Netlify Token');
+  if (!chatUrl) throw new Error('缺少跳转目标');
+
+  const html = landingHtml(chatUrl, title);
+
+  const zip = new JSZip();
+  zip.file('index.html', html);
+  const buf = await zip.generateAsync({ type: 'nodebuffer' });
+
+  const body = siteName ? JSON.stringify({ name: siteName }) : '{}';
+  const site = await call(token, '/sites', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body,
+  });
+
+  const deploy = await call(token, `/sites/${site.id}/deploys`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/zip' },
+    body: buf,
+  });
+
+  const url =
+    deploy.ssl_url ||
+    deploy.deploy_ssl_url ||
+    site.ssl_url ||
+    (site.default_domain ? `https://${site.default_domain}` : '');
+
+  return { siteId: site.id, deployId: deploy.id || '', url };
+}
+
+/** 校验 token 是否可用 */
+async function checkToken(token) {
+  if (!token) return { ok: false, message: '未配置 Token' };
+  try {
+    const me = await call(token, '/user');
+    return { ok: true, email: me.email || '', name: me.full_name || '' };
+  } catch (e) {
+    return { ok: false, message: e.message };
+  }
+}
+
+module.exports = { deploySite, checkToken, landingHtml };

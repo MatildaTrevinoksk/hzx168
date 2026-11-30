@@ -320,6 +320,7 @@ export interface AdminDeployPlatform {
   name: string
   status?: PlatformStatus
   code?: string
+  hasSecret?: boolean
 }
 
 export interface TeamPlatformGrant {

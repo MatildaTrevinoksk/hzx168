@@ -15,6 +15,14 @@ export async function fetchAdminPlatforms(): Promise<AdminDeployPlatform[]> {
   return unwrap<{ list: AdminDeployPlatform[] }>(data).list
 }
 
+export async function updateAdminPlatform(
+  code: string,
+  payload: { name?: string; status?: string; appSecret?: string },
+): Promise<AdminDeployPlatform> {
+  const { data } = await http.put(`/admin/deploy-platforms/${code}`, payload)
+  return unwrap(data)
+}
+
 export async function fetchUserPlatformGrants(id: number): Promise<PlatformGrantPayload> {
   const { data } = await http.get(`/admin/users/${id}/platform-grants`)
   return unwrap<PlatformGrantPayload>(data)
