@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ChatDotRound, Goods, Setting, Share, User } from '@element-plus/icons-vue'
+import { Cellphone, ChatDotRound, Goods, Link, Monitor, Promotion, Setting, Share, User, Wallet } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import WorkbenchLayout from '@/components/cs/WorkbenchLayout.vue'
@@ -30,17 +30,17 @@ const menus = computed(() => {
 
   // 客服与域名
   const group1: any[] = []
-  if (team.showAgentsNav) group1.push({ path: '/home/agents', label: '客服管理' })
-  group1.push({ path: '/home/domains', label: '固定域名管理' })
+  if (team.showAgentsNav) group1.push({ path: '/home/agents', label: '客服管理', icon: User })
+  group1.push({ path: '/home/domains', label: '固定域名管理', icon: Link })
   if (group1.length) items.push({ label: '客服与域名', icon: User, children: group1 })
 
   // 域名服务
   const group2: any[] = [
-    { path: '/home/market', label: '域名商城' },
-    { path: '/home/wallet', label: '我的钱包' },
-    { path: '/home/my-sites', label: '我的站点' },
+    { path: '/home/market', label: '域名商城', icon: Goods },
+    { path: '/home/wallet', label: '我的钱包', icon: Wallet },
+    { path: '/home/my-sites', label: '我的站点', icon: Monitor },
   ]
-  if (portalEnabled.value) group2.push({ path: '/home/portal', label: '入口部署' })
+  if (portalEnabled.value) group2.push({ path: '/home/portal', label: '入口部署', icon: Promotion })
   items.push({ label: '域名服务', icon: Goods, children: group2 })
 
   // 托管与部署
@@ -51,8 +51,8 @@ const menus = computed(() => {
       label: '托管与部署',
       icon: Share,
       children: [
-        { path: '/home/hosted-accounts', label: '托管账号' },
-        { path: '/home/deploy-links', label: '部署链接' },
+        { path: '/home/hosted-accounts', label: '托管账号', icon: Cellphone },
+        { path: '/home/deploy-links', label: '部署链接', icon: Share },
       ],
     })
   }

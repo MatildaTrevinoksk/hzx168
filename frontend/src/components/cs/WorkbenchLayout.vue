@@ -6,7 +6,7 @@ import type { Component } from 'vue'
 import LogoMark from '@/components/LogoMark.vue'
 import CsAvatar from '@/components/cs/CsAvatar.vue'
 
-type MenuLeaf = { path: string; label: string }
+type MenuLeaf = { path: string; label: string; icon?: Component }
 type MenuItem = { path?: string; label: string; icon: Component; children?: MenuLeaf[] }
 
 const props = defineProps<{
@@ -78,7 +78,10 @@ function toggleCollapse() {
                 <span class="menu-label">{{ item.label }}</span>
               </template>
               <el-menu-item v-for="c in item.children" :key="c.path" :index="c.path">
-                <span class="menu-sub-label">{{ c.label }}</span>
+                <span class="menu-icon sub">
+                  <el-icon v-if="c.icon"><component :is="c.icon" /></el-icon>
+                </span>
+                <span class="menu-label">{{ c.label }}</span>
               </el-menu-item>
             </el-sub-menu>
             <el-menu-item v-else :index="item.path">
@@ -165,7 +168,10 @@ function toggleCollapse() {
                   <span class="menu-label">{{ item.label }}</span>
                 </template>
                 <el-menu-item v-for="c in item.children" :key="c.path" :index="c.path">
-                  <span class="menu-sub-label">{{ c.label }}</span>
+                  <span class="menu-icon sub">
+                    <el-icon v-if="c.icon"><component :is="c.icon" /></el-icon>
+                  </span>
+                  <span class="menu-label">{{ c.label }}</span>
                 </el-menu-item>
               </el-sub-menu>
               <el-menu-item v-else :index="item.path">
@@ -304,11 +310,46 @@ function toggleCollapse() {
   --el-menu-active-color: #0b6e64;
 }
 
-/* 折叠时隐藏二级菜单文字 */
+/* 分组标题 */
+.menu :deep(.el-sub-menu__title) {
+  height: 46px;
+  line-height: 46px;
+  margin: 2px 8px;
+  border-radius: 10px;
+  padding-left: 12px !important;
+  padding-right: 10px !important;
+}
+
+/* 子项：缩进 + 更小字号 + 左侧细线 */
+.menu :deep(.el-sub-menu .el-menu-item) {
+  height: 40px;
+  line-height: 40px;
+  margin: 1px 8px 1px 16px;
+  border-radius: 8px;
+  padding-left: 14px !important;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.menu :deep(.el-sub-menu .el-menu-item .menu-icon) {
+  width: 18px;
+  height: 18px;
+  margin-right: 8px;
+}
+
+.menu :deep(.el-sub-menu .el-menu-item .el-icon) {
+  font-size: 15px;
+}
+
+/* 折叠时：只留图标，子项也缩成图标 */
 .side.collapsed :deep(.el-sub-menu__title .menu-label) { display: none; }
-.menu :deep(.el-sub-menu .el-menu-item) { padding-left: 46px !important; min-width: 0; }
-.menu-sub-label { font-size: 13px; }
-.menu :deep(.el-sub-menu__title) { font-size: 14px; }
+.side.collapsed :deep(.el-sub-menu .el-menu-item .menu-label) { display: none; }
+.side.collapsed :deep(.el-sub-menu .el-menu-item) {
+  margin: 1px 8px;
+  padding-left: 12px !important;
+  justify-content: center;
+}
+.side.collapsed :deep(.el-sub-menu .el-menu-item .menu-icon) { margin-right: 0; }
 .menu :deep(.el-menu-item) {
   height: 44px;
   line-height: 44px;
