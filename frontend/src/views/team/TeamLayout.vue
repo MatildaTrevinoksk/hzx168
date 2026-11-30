@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Cellphone, ChatDotRound, Goods, Link, Monitor, Promotion, Setting, Share, User, Wallet } from '@element-plus/icons-vue'
+import { ChatDotRound, Goods, Setting, Share, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import WorkbenchLayout from '@/components/cs/WorkbenchLayout.vue'
@@ -26,19 +26,37 @@ useChatSocket({
 })
 
 const menus = computed(() => {
-  const items = [{ path: '/home/chats', label: '对话', icon: ChatDotRound }]
-  if (team.showAgentsNav) items.push({ path: '/home/agents', label: '客服管理', icon: User })
-  items.push({ path: '/home/domains', label: '我的域名', icon: Link })
-  items.push({ path: '/home/market', label: '域名商城', icon: Goods })
-  items.push({ path: '/home/wallet', label: '我的钱包', icon: Wallet })
-  items.push({ path: '/home/my-sites', label: '我的站点', icon: Monitor })
+  const items: any[] = [{ path: '/home/chats', label: '对话', icon: ChatDotRound }]
+
+  // 客服与域名
+  const group1: any[] = []
+  if (team.showAgentsNav) group1.push({ path: '/home/agents', label: '客服管理' })
+  group1.push({ path: '/home/domains', label: '固定域名管理' })
+  if (group1.length) items.push({ label: '客服与域名', icon: User, children: group1 })
+
+  // 域名服务
+  const group2: any[] = [
+    { path: '/home/market', label: '域名商城' },
+    { path: '/home/wallet', label: '我的钱包' },
+    { path: '/home/my-sites', label: '我的站点' },
+  ]
+  if (portalEnabled.value) group2.push({ path: '/home/portal', label: '入口部署' })
+  items.push({ label: '域名服务', icon: Goods, children: group2 })
+
+  // 托管与部署
   const onDeployPage =
     route.path.startsWith('/home/hosted-accounts') || route.path.startsWith('/home/deploy-links')
   if (team.showDeployNav || onDeployPage) {
-    items.push({ path: '/home/hosted-accounts', label: '托管账号', icon: Cellphone })
-    items.push({ path: '/home/deploy-links', label: '部署链接', icon: Share })
+    items.push({
+      label: '托管与部署',
+      icon: Share,
+      children: [
+        { path: '/home/hosted-accounts', label: '托管账号' },
+        { path: '/home/deploy-links', label: '部署链接' },
+      ],
+    })
   }
-  if (portalEnabled.value) items.push({ path: '/home/portal', label: '入口部署', icon: Promotion })
+
   items.push({ path: '/home/settings', label: '设置', icon: Setting })
   return items
 })

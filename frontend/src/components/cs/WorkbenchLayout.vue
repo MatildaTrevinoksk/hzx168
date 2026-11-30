@@ -6,8 +6,11 @@ import type { Component } from 'vue'
 import LogoMark from '@/components/LogoMark.vue'
 import CsAvatar from '@/components/cs/CsAvatar.vue'
 
+type MenuLeaf = { path: string; label: string }
+type MenuItem = { path?: string; label: string; icon: Component; children?: MenuLeaf[] }
+
 const props = defineProps<{
-  menus: { path: string; label: string; icon: Component }[]
+  menus: MenuItem[]
   storageKey: string
   displayName: string
   roleLabel: string
@@ -27,7 +30,12 @@ const collapsed = ref(localStorage.getItem(props.storageKey) === '1')
 
 const active = computed(() => route.path)
 const pageTitle = computed(() => {
-  const current = props.menus.find((item) => route.path === item.path || route.path.startsWith(`${item.path}/`))
+  const all: { path: string; label: string }[] = []
+  for (const item of props.menus) {
+    if (item.children?.length) all.push(...item.children)
+    else if (item.path) all.push({ path: item.path, label: item.label })
+  }
+  const current = all.find((x) => route.path === x.path || route.path.startsWith(`${x.path}/`))
   return current?.label ?? props.menus[0]?.label ?? ''
 })
 const footTip = computed(() => {
@@ -52,21 +60,42 @@ function toggleCollapse() {
         <div class="brand">
           <LogoMark compact />
         </div>
-        <el-menu :default-active="active" class="menu" @select="go">
-          <el-menu-item v-for="item in menus" :key="item.path" :index="item.path">
-            <el-tooltip
-              :content="item.label"
-              placement="right"
-              :disabled="!collapsed"
-              :show-after="200"
-              :hide-after="0"
-            >
-              <span class="menu-icon">
-                <el-icon><component :is="item.icon" /></el-icon>
-              </span>
-            </el-tooltip>
-            <span class="menu-label">{{ item.label }}</span>
-          </el-menu-item>
+        <el-menu :default-active="active" class="menu" :collapse="false" :unique-opened="false" @select="go">
+          <template v-for="item in menus" :key="item.path || item.label">
+            <el-sub-menu v-if="item.children?.length" :index="item.label">
+              <template #title>
+                <el-tooltip
+                  :content="item.label"
+                  placement="right"
+                  :disabled="!collapsed"
+                  :show-after="200"
+                  :hide-after="0"
+                >
+                  <span class="menu-icon">
+                    <el-icon><component :is="item.icon" /></el-icon>
+                  </span>
+                </el-tooltip>
+                <span class="menu-label">{{ item.label }}</span>
+              </template>
+              <el-menu-item v-for="c in item.children" :key="c.path" :index="c.path">
+                <span class="menu-sub-label">{{ c.label }}</span>
+              </el-menu-item>
+            </el-sub-menu>
+            <el-menu-item v-else :index="item.path">
+              <el-tooltip
+                :content="item.label"
+                placement="right"
+                :disabled="!collapsed"
+                :show-after="200"
+                :hide-after="0"
+              >
+                <span class="menu-icon">
+                  <el-icon><component :is="item.icon" /></el-icon>
+                </span>
+              </el-tooltip>
+              <span class="menu-label">{{ item.label }}</span>
+            </el-menu-item>
+          </template>
         </el-menu>
         <div class="side-foot">
           <el-tooltip
@@ -127,12 +156,25 @@ function toggleCollapse() {
             <LogoMark compact />
           </div>
           <el-menu :default-active="active" class="menu" @select="go">
-            <el-menu-item v-for="item in menus" :key="item.path" :index="item.path">
-              <span class="menu-icon">
-                <el-icon><component :is="item.icon" /></el-icon>
-              </span>
-              <span class="menu-label">{{ item.label }}</span>
-            </el-menu-item>
+            <template v-for="item in menus" :key="item.path || item.label">
+              <el-sub-menu v-if="item.children?.length" :index="item.label">
+                <template #title>
+                  <span class="menu-icon">
+                    <el-icon><component :is="item.icon" /></el-icon>
+                  </span>
+                  <span class="menu-label">{{ item.label }}</span>
+                </template>
+                <el-menu-item v-for="c in item.children" :key="c.path" :index="c.path">
+                  <span class="menu-sub-label">{{ c.label }}</span>
+                </el-menu-item>
+              </el-sub-menu>
+              <el-menu-item v-else :index="item.path">
+                <span class="menu-icon">
+                  <el-icon><component :is="item.icon" /></el-icon>
+                </span>
+                <span class="menu-label">{{ item.label }}</span>
+              </el-menu-item>
+            </template>
           </el-menu>
           <div class="side-foot">
             <CsAvatar
@@ -262,6 +304,11 @@ function toggleCollapse() {
   --el-menu-active-color: #0b6e64;
 }
 
+/* 折叠时隐藏二级菜单文字 */
+.side.collapsed :deep(.el-sub-menu__title .menu-label) { display: none; }
+.menu :deep(.el-sub-menu .el-menu-item) { padding-left: 46px !important; min-width: 0; }
+.menu-sub-label { font-size: 13px; }
+.menu :deep(.el-sub-menu__title) { font-size: 14px; }
 .menu :deep(.el-menu-item) {
   height: 44px;
   line-height: 44px;
