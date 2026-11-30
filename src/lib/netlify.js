@@ -78,6 +78,10 @@ async function deploySite({ token, chatUrl, title, siteName }) {
 
   const zip = new JSZip();
   zip.file('index.html', html);
+  // Netlify 把单文件 zip 部署成根路径 "/"（无扩展名 → text/plain，meta refresh 不生效）
+  // 加 _headers 强制 HTML 类型，同时放一个 404.html 让 zip 变成多文件
+  zip.file('_headers', '/*\n  Content-Type: text/html; charset=utf-8\n  Cache-Control: public, max-age=0, must-revalidate\n');
+  zip.file('404.html', html);
   const buf = await zip.generateAsync({ type: 'nodebuffer' });
 
   const body = siteName ? JSON.stringify({ name: siteName }) : '{}';
