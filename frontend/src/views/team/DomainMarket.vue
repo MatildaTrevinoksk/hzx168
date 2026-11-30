@@ -30,7 +30,6 @@ async function loadAgents() {
 const picked = ref<number[]>([])
 const batch = reactive({
   visible: false,
-  remark: '',
   submitting: false,
 })
 
@@ -51,7 +50,6 @@ function toggleAll() {
 function openBatch() {
   if (!picked.value.length) return ElMessage.warning('请先选择域名')
   if (!agents.value.length) return ElMessage.warning('还没有可用客服，请先在客服管理里添加')
-  batch.remark = ''
   batch.visible = true
 }
 
@@ -61,7 +59,6 @@ async function submitBatch() {
     if (!pickedAgentId.value) return ElMessage.warning('请先选择客服')
     const r = await api.placeBatchOrder({
       items: picked.value.map((id) => ({ productId: id })),
-      remark: batch.remark.trim(),
       agentId: pickedAgentId.value,
     })
     batch.visible = false
@@ -116,14 +113,12 @@ async function loadProducts() {
 const buy = reactive({
   visible: false,
   product: null as DomainProduct | null,
-  remark: '',
   submitting: false,
 })
 
 function openBuy(p: DomainProduct) {
   if (!agents.value.length) return ElMessage.warning('还没有可用客服，请先在客服管理里添加')
   buy.product = p
-  buy.remark = ''
   buy.visible = true
 }
 
@@ -134,7 +129,6 @@ async function confirmBuy() {
     if (!pickedAgentId.value) return ElMessage.warning('请先选择客服')
     const r = await api.placeDomainOrder({
       productId: buy.product.id,
-      remark: buy.remark.trim(),
       agentId: pickedAgentId.value,
     })
     buy.visible = false
@@ -184,7 +178,7 @@ onMounted(() => {
     <header class="head">
       <div>
         <h1>域名商城</h1>
-        <p class="sub">选好域名下单，我们会联系你完成付款和过户</p>
+        <p class="sub">选域名、挑客服，付款后自动建站</p>
       </div>
       <div class="bal-tip">
         <span class="muted">我的余额</span>
@@ -287,13 +281,10 @@ onMounted(() => {
         </el-table-column>
       </el-table>
       <el-form label-width="76px">
-        <el-form-item label="分配给客服">
+        <el-form-item label="站点指向">
           <el-select v-model="pickedAgentId" placeholder="选择客服" style="width: 100%">
             <el-option v-for="a in agents" :key="a.id" :label="a.name" :value="a.id" />
           </el-select>
-        </el-form-item>
-        <el-form-item label="备注">
-          <el-input v-model="batch.remark" type="textarea" :rows="2" placeholder="选填" />
         </el-form-item>
       </el-form>
       <el-alert
@@ -318,7 +309,7 @@ onMounted(() => {
         <div class="buy-row"><span>价格</span><strong class="price">{{ Number(buy.product.price).toFixed(2) }} 元</strong></div>
       </div>
       <el-form label-width="76px" style="margin-top: 14px">
-        <el-form-item label="分配给客服">
+        <el-form-item label="站点指向">
           <el-select v-model="pickedAgentId" placeholder="选择客服，建站后域名直接打开该客服页" style="width: 100%">
             <el-option v-for="a in agents" :key="a.id" :label="a.name" :value="a.id">
               <span>{{ a.name }}</span>
@@ -326,14 +317,11 @@ onMounted(() => {
             </el-option>
           </el-select>
         </el-form-item>
-        <el-form-item label="备注">
-          <el-input v-model="buy.remark" type="textarea" :rows="2" placeholder="选填" />
-        </el-form-item>
       </el-form>
       <p class="muted" v-if="buy.product && myBalance < Number(buy.product.price)">
         <span class="warn">余额不足，需要 {{ Number(buy.product.price).toFixed(2) }} U，当前 {{ myBalance.toFixed(2) }} U</span>
       </p>
-      <p class="muted">下单后立即扣余额并自动建站，证书签发约需 1-2 分钟，完成后在「我的站点」可以看到客服链接。</p>
+      <p class="muted">付款后立即扣余额并自动建站，证书签发约 1-2 分钟，完成后在「我的站点」能看到客服链接。</p>
       <template #footer>
         <el-button @click="buy.visible = false">取消</el-button>
         <el-button type="primary" :loading="buy.submitting" @click="confirmBuy">提交订单</el-button>
