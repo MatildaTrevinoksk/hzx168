@@ -363,10 +363,10 @@ onMounted(load)
             <div v-if="statusReason(row)" class="reason">{{ statusReason(row) }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="230" fixed="right">
+        <el-table-column label="操作" width="270" fixed="right">
           <template #default="{ row }">
-            <el-dropdown trigger="click" @command="(cmd: string) => republish(row, cmd as 'reuse' | 'new')">
-              <el-button type="primary" link>重部署</el-button>
+            <el-dropdown trigger="click" :teleported="true" @command="(cmd: string) => republish(row, cmd as 'reuse' | 'new')">
+              <el-button type="primary" link>重新部署</el-button>
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="reuse">覆盖原站点（地址不变）</el-dropdown-item>
@@ -403,7 +403,7 @@ onMounted(load)
           <p class="muted">更新时间：{{ formatTime(row.updatedAt || row.createdAt) }}</p>
           <div class="item-actions">
             <el-button type="primary" plain :disabled="!row.usable" @click="copyLink(row)">复制</el-button>
-            <el-button @click="republish(row, 'reuse')">重部署</el-button>
+            <el-button @click="republish(row, 'reuse')">重新部署</el-button>
             <el-button v-if="row.status !== 'revoked'" @click="toggleLink(row)">
               {{ row.status === 'published' ? '关闭' : '启用' }}
             </el-button>
