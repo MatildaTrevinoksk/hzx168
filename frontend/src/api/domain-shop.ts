@@ -79,6 +79,7 @@ export async function adminDeleteProduct(id: number): Promise<void> {
 
 export async function adminImportProducts(text: string, checkDns = true): Promise<{
   inserted: number
+  updated?: number
   skipped: number
   unresolved?: number
   errors: { line: string; reason: string }[]

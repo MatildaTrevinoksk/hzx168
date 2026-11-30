@@ -52,7 +52,7 @@ async function runBatch() {
     else payload.percent = batchDialog.percent
     const { data } = await (await import('@/api/http')).http.post('/admin/domain-shop/products/batch-price', payload)
     const r = (data && data.data) || {}
-    ElMessage.success(`已更新 ${r.updated || 0} 个域名`)
+    ElMessage.success(`已更新 ${r.updated || 0} 个域名，其中 ${r.listed || 0} 个自动上架`)
     batchDialog.visible = false
     await loadProducts()
   } catch (e: any) {
@@ -81,6 +81,7 @@ async function refreshResolve() {
 }
 
 const STATUS_LABEL: Record<string, string> = {
+  draft: '未定价',
   on_sale: '在售',
   reserved: '已锁定',
   sold: '已售',
@@ -177,7 +178,7 @@ async function doImport() {
   if (!importDialog.text.trim()) return ElMessage.warning('请粘贴内容')
   try {
     const r = await api.adminImportProducts(importDialog.text, importDialog.checkDns)
-    ElMessage.success(`导入 ${r.inserted} 条，跳过 ${r.skipped} 条（其中未解析 ${r.unresolved || 0} 条）`)
+    ElMessage.success(`导入 ${r.inserted} 条、更新 ${r.updated || 0} 条、跳过 ${r.skipped} 条（未解析 ${r.unresolved || 0} 条）`)
     if (r.errors.length) {
       ElMessageBox.alert(r.errors.slice(0, 10).map((x) => `${x.line} — ${x.reason}`).join('\n'), '部分失败')
     }
@@ -246,6 +247,7 @@ onMounted(() => {
         <div class="toolbar">
           <el-input v-model="q" placeholder="搜索域名/标题/标签" clearable style="width: 240px" @keyup.enter="loadProducts" />
           <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width: 130px">
+            <el-option label="未定价" value="draft" />
             <el-option label="在售" value="on_sale" />
             <el-option label="已锁定" value="reserved" />
             <el-option label="已售" value="sold" />
@@ -269,7 +271,7 @@ onMounted(() => {
           </el-table-column>
           <el-table-column label="状态" width="100">
             <template #default="{ row }">
-              <el-tag :type="row.status === 'on_sale' ? 'success' : row.status === 'sold' ? 'info' : 'warning'" size="small">
+              <el-tag :type="row.status === 'on_sale' ? 'success' : row.status === 'sold' ? 'info' : row.status === 'draft' ? 'info' : 'warning'" size="small">
                 {{ STATUS_LABEL[row.status] || row.status }}
               </el-tag>
             </template>
@@ -396,11 +398,16 @@ onMounted(() => {
     </el-dialog>
 
     <el-dialog v-model="importDialog.visible" title="批量导入" width="560px">
-      <p class="muted">每行一个：<code>域名,价格,标题</code>（标题可省）</p>
+      <p class="muted">
+        每行一个域名，<b>价格可省</b>。带价格的直接上架，不带的记为「未定价」，之后勾选批量改价即可上架。
+      </p>
+      <pre class="import-demo">8888bw.com
+lz00.com
+lypengju.com,199,好记短域名</pre>
       <el-checkbox v-model="importDialog.checkDns" style="margin-bottom: 8px">
         导入前校验域名是否已解析到服务器（未解析的跳过）
       </el-checkbox>
-      <el-input v-model="importDialog.text" type="textarea" :rows="10" placeholder="example.com,199,好记短域名&#10;demo.cn,88" />
+      <el-input v-model="importDialog.text" type="textarea" :rows="10" placeholder="8888bw.com&#10;lz00.com&#10;lypengju.com,199,好记短域名" />
       <template #footer>
         <el-button @click="importDialog.visible = false">取消</el-button>
         <el-button type="primary" @click="doImport">导入</el-button>
@@ -413,6 +420,7 @@ onMounted(() => {
 .page { padding: 4px; }
 .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
 .muted { color: #8a97a6; font-size: 12.5px; }
+.import-demo { margin: 8px 0 0; padding: 10px 12px; background: #f7f9fb; border-radius: 8px; font-size: 12px; color: #5b6b7b; line-height: 1.7; }
 .price { color: #e2483d; font-weight: 600; }
 .pager { display: flex; justify-content: center; margin-top: 14px; }
 </style>

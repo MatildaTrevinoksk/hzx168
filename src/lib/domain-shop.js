@@ -16,7 +16,7 @@ const balanceLib = require('./balance');
 const siteLib = require('./site');
 const dns = require('dns').promises;
 
-const PRODUCT_STATUS = ['on_sale', 'reserved', 'sold', 'offline'];
+const PRODUCT_STATUS = ['draft', 'on_sale', 'reserved', 'sold', 'offline'];
 const ORDER_STATUS = ['pending', 'paid', 'delivered', 'cancelled'];
 
 function normalizeDomain(input) {
@@ -156,12 +156,21 @@ async function resolveOne(domain, expectIp) {
 }
 
 /**
- * 批量导入：每行 `域名,价格,标题`
+ * 批量导入域名。
+ *
+ * 每行支持三种写法：
+ *   8888bw.com                纯域名 → 记为 draft（未定价），不展示给用户
+ *   8888bw.com,199            带价格 → 直接 on_sale
+ *   8888bw.com,199,好记短域名  带价格和标题
+ *
  * opts.checkDns = true 时校验解析是否指向 server_ip，未解析的跳过
  */
 async function importProducts(text, opts = {}) {
-  const lines = String(text || '').split('\n').map((x) => x.trim()).filter(Boolean);
-  const result = { inserted: 0, skipped: 0, unresolved: 0, errors: [] };
+  const lines = String(text || '')
+    .split('\n')
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const result = { inserted: 0, updated: 0, skipped: 0, unresolved: 0, errors: [] };
 
   let expectIp = '';
   if (opts.checkDns) {
@@ -170,12 +179,28 @@ async function importProducts(text, opts = {}) {
   }
 
   for (const line of lines) {
-    const [domainRaw, priceRaw, ...rest] = line.split(/[,\t]/);
+    const parts = line.split(/[,\t]/).map((x) => x.trim());
+    const domainRaw = parts[0] || '';
     const domain = normalizeDomain(domainRaw);
-    const price = Number(priceRaw);
-    if (!domain || !Number.isFinite(price)) {
+
+    // 价格可省；给了就必须是数字
+    let price = 0;
+    let hasPrice = false;
+    if (parts[1] !== undefined && parts[1] !== '') {
+      const p = Number(parts[1]);
+      if (!Number.isFinite(p) || p < 0) {
+        result.skipped += 1;
+        result.errors.push({ line, reason: '价格不是合法数字' });
+        continue;
+      }
+      price = p;
+      hasPrice = true;
+    }
+    const title = parts.slice(2).join(' ').slice(0, 190);
+
+    if (!domain) {
       result.skipped += 1;
-      result.errors.push({ line, reason: '域名或价格不合法' });
+      result.errors.push({ line, reason: '域名不合法' });
       continue;
     }
 
@@ -196,18 +221,27 @@ async function importProducts(text, opts = {}) {
       resolvedAt = new Date();
     }
 
+    const status = hasPrice && price > 0 ? 'on_sale' : 'draft';
+
     try {
-      await pool.query(
+      const r = await pool.query(
         `INSERT INTO domain_products (domain, price, title, status, resolved_ip, resolved_at)
-         VALUES ($1, $2, $3, 'on_sale', $4, $5)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (domain) DO UPDATE
-           SET price = EXCLUDED.price,
+           SET price = CASE WHEN $7 THEN EXCLUDED.price ELSE domain_products.price END,
+               title = CASE WHEN EXCLUDED.title <> '' THEN EXCLUDED.title ELSE domain_products.title END,
+               status = CASE
+                          WHEN $7 AND domain_products.status IN ('draft','offline') THEN 'on_sale'
+                          ELSE domain_products.status
+                        END,
                resolved_ip = COALESCE(EXCLUDED.resolved_ip, domain_products.resolved_ip),
                resolved_at = COALESCE(EXCLUDED.resolved_at, domain_products.resolved_at),
-               updated_at = now()`,
-        [domain, price, String(rest.join(' ') || '').slice(0, 190), resolvedIp, resolvedAt]
+               updated_at = now()
+         RETURNING (xmax = 0) AS is_new`,
+        [domain, price, title, status, resolvedIp, resolvedAt, hasPrice && price > 0]
       );
-      result.inserted += 1;
+      if (r.rows[0] && r.rows[0].is_new) result.inserted += 1;
+      else result.updated += 1;
     } catch (e) {
       result.skipped += 1;
       result.errors.push({ line, reason: e.message });
@@ -216,38 +250,49 @@ async function importProducts(text, opts = {}) {
   return result;
 }
 
-/** 批量改价 */
+/** 批量改价：设了价格就自动上架（draft/offline → on_sale） */
 async function batchSetPrice({ ids = [], price, percent }) {
-  if (!Array.isArray(ids) || !ids.length) throw new Error('请选择域名');
+  if (!Array.isArray(ids) || !ids.length) throw new Error('请先勾选域名');
   const nums = ids.map((x) => Number(x)).filter((x) => Number.isFinite(x));
   if (!nums.length) throw new Error('域名 ID 不合法');
 
   if (price !== undefined && price !== null && price !== '') {
     const p = Number(price);
-    if (!Number.isFinite(p) || p < 0) throw new Error('价格不合法');
-    const r = await pool.query(
-      'UPDATE domain_products SET price = $1, updated_at = now() WHERE id = ANY($2::int[]) RETURNING id',
-      [p, nums]
-    );
-    return { updated: r.rows.length, mode: 'fixed', price: p };
+    if (!Number.isFinite(p) || p <= 0) throw new Error('价格必须大于 0');
+    let listed = 0;
+    for (const id of nums) {
+      await pool.query('UPDATE domain_products SET price = $1, updated_at = now() WHERE id = $2', [p, id]);
+      const r = await pool.query(
+        "UPDATE domain_products SET status = 'on_sale', updated_at = now() WHERE id = $1 AND status IN ('draft','offline') RETURNING id",
+        [id]
+      );
+      if (r.rowCount > 0) listed += 1;
+    }
+    return { updated: nums.length, mode: 'fixed', price: p, listed };
   }
 
   if (percent !== undefined && percent !== null && percent !== '') {
     const pct = Number(percent);
-    if (!Number.isFinite(pct)) throw new Error('比例不合法');
-    const r = await pool.query(
-      `UPDATE domain_products
-          SET price = ROUND(price * (1 + $1::numeric / 100), 2),
-              updated_at = now()
-        WHERE id = ANY($2::int[])
-        RETURNING id`,
-      [pct, nums]
-    );
-    return { updated: r.rows.length, mode: 'percent', percent: pct };
+    if (!Number.isFinite(pct) || pct <= -100) throw new Error('比例不合法');
+    let listed = 0;
+    for (const id of nums) {
+      await pool.query(
+        'UPDATE domain_products SET price = ROUND(price * (1 + $1::numeric / 100), 2), updated_at = now() WHERE id = $2',
+        [pct, id]
+      );
+      const r = await pool.query(
+        "UPDATE domain_products SET status = 'on_sale', updated_at = now() WHERE id = $1 AND price > 0 AND status IN ('draft','offline') RETURNING id",
+        [id]
+      );
+      if (r.rowCount > 0) listed += 1;
+    }
+    return { updated: nums.length, mode: 'percent', percent: pct, listed };
   }
 
   throw new Error('请提供固定价格或调整比例');
 }
+
+/** 批量改价 */
 
 /** 重新校验解析状态 */
 async function refreshResolve(ids = []) {
@@ -367,7 +412,7 @@ async function createOrder({ buyerId, buyerUsername, productId, contact, remark,
     order = ins.rows[0];
 
     await client.query(
-      "UPDATE domain_products SET status = 'reserved', updated_at = now() WHERE id = $1",
+      "UPDATE domain_products SET status = 'sold', updated_at = now() WHERE id = $1",
       [product.id]
     );
 
