@@ -66,7 +66,8 @@ const welcomeAvatarThumb = computed(() =>
     : agentAvatarThumb.value,
 )
 const splashBrand = computed(() => profile.value?.splashWatermark?.trim() || '在线客服')
-const splashVisible = ref(false)
+// 默认就显示开屏，避免先闪一下对话页再弹开屏
+const splashVisible = ref(true)
 const splashReady = ref(false)
 
 function onSplashDone() {
@@ -259,7 +260,8 @@ async function bootstrap() {
     loading.value = false
     return
   }
-  if (splashEnabled.value) splashVisible.value = true
+  // 客服没配开屏 → 立刻收掉；配了就保留（已经在显示）
+  if (!splashEnabled.value) splashVisible.value = false
   try {
     const session = await csApi.openSession(apiSlug(), storedToken() || undefined)
     persistToken(session.token)

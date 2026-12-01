@@ -76,7 +76,14 @@ function buildIndexHtml({ domain, mode, embedUrl, chatSlug }) {
     '</script>',
   ].join('\n');
 
-  return base.replace('</head>', inject + '\n</head>');
+  // 标题彻底换成「在线客服」，不留主站品牌
+  let html = base.replace(/<title>[^<]*<\/title>/i, '<title>在线客服</title>');
+  if (!/<title>/i.test(html)) {
+    html = html.replace('</head>', '<title>在线客服</title>\n</head>');
+  }
+  html = html.replace(/\s*<meta\s+name=["']description["'][^>]*>/gi, '');
+
+  return html.replace('</head>', inject + '\n</head>');
 }
 
 function nginxConf({ domain, siteDir, withSsl, withWww = false }) {
