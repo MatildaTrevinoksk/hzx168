@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 import { usePresenceStore } from '@/stores/presence'
 import type { Conversation } from '@/types'
@@ -7,7 +8,27 @@ import { deviceTitle } from '@/utils/device'
 
 const presence = usePresenceStore()
 
-defineProps<{
+const itemsRef = ref<HTMLElement | null>(null)
+let savedScroll = 0
+let restoring = false
+
+/** 记住滚动位置，数据刷新或选中会话后恢复，避免列表跳回顶部 */
+function captureScroll() {
+  if (itemsRef.value) savedScroll = itemsRef.value.scrollTop
+}
+
+async function restoreScroll() {
+  if (restoring) return
+  restoring = true
+  await nextTick()
+  const el = itemsRef.value
+  if (el && savedScroll > 0 && Math.abs(el.scrollTop - savedScroll) > 1) {
+    el.scrollTop = savedScroll
+  }
+  restoring = false
+}
+
+const props = defineProps<{
   keyword: string
   loading?: boolean
   loadingMore?: boolean
@@ -16,6 +37,14 @@ defineProps<{
   showAgentMeta?: boolean
   hasMore?: boolean
 }>()
+
+// 用于 watch 的轻量标识：条数 + 首尾 id，避免深比较
+const propsConversationsKey = computed(() => {
+  const list = props.conversations
+  if (!list.length) return '0'
+  return `${list.length}:${list[0]?.id}:${list[list.length - 1]?.id}`
+})
+const propsLoading = computed(() => Boolean(props.loading))
 
 const emit = defineEmits<{
   'update:keyword': [value: string]
@@ -32,10 +61,27 @@ function onContextMenu(event: MouseEvent, item: Conversation) {
 
 function onScroll(event: Event) {
   const el = event.target as HTMLElement
+  savedScroll = el.scrollTop
   if (el.scrollHeight - el.scrollTop - el.clientHeight < 48) {
     emit('loadMore')
   }
 }
+
+// 会话数组变化（刷新/切换）后恢复滚动位置
+watch(
+  () => propsConversationsKey.value,
+  () => { restoreScroll() },
+)
+
+// loading 结束后也要恢复（v-loading 遮罩会重置滚动）
+watch(
+  () => propsLoading.value,
+  (v) => { if (!v) restoreScroll() },
+)
+
+onMounted(() => {
+  if (itemsRef.value) itemsRef.value.scrollTop = savedScroll
+})
 
 function titleOf(item: Conversation) {
   return item.remark.trim() || item.visitorPublicId
@@ -70,7 +116,7 @@ function visitorOnline(item: Conversation) {
         </template>
       </el-input>
     </div>
-    <div class="items" v-loading="loading" @scroll="onScroll">
+    <div ref="itemsRef" class="items" v-loading="loading" @scroll="onScroll">
       <el-empty v-if="!loading && !conversations.length" description="暂无会话" :image-size="72" />
       <button
         v-for="item in conversations"
@@ -78,7 +124,7 @@ function visitorOnline(item: Conversation) {
         type="button"
         class="item"
         :class="{ active: item.id === activeId, closed: Boolean(item.closedAt) }"
-        @click="emit('select', item)"
+        @click="captureScroll(); emit('select', item)"
         @contextmenu="onContextMenu($event, item)"
       >
         <div class="avatar">{{ initialOf(titleOf(item)) }}</div>

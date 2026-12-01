@@ -95,15 +95,22 @@ const headerAgent = computed(() => {
   return detail.value.agentName || detail.value.agentUsername || '二级客服'
 })
 
-function mergeConversation(item: Conversation) {
+function mergeConversation(item: Conversation, reorder = true) {
   const index = conversations.value.findIndex((row) => row.id === item.id)
-  if (index === -1) {
+  if (index < 0) {
     conversations.value.unshift(item)
+    total.value = Math.max(total.value, conversations.value.length)
     return
   }
   const next = { ...conversations.value[index], ...item }
-  conversations.value.splice(index, 1)
-  conversations.value.unshift(next)
+  if (reorder) {
+    // 新消息到来：置顶（默认行为）
+    conversations.value.splice(index, 1)
+    conversations.value.unshift(next)
+  } else {
+    // 只是点开看：原地更新，不打乱顺序
+    conversations.value.splice(index, 1, next)
+  }
 }
 
 function upsertMessage(message: ChatMessage) {
@@ -232,7 +239,7 @@ async function openConversation(item: Conversation) {
     detail.value = nextDetail
     messages.value = list
     presence.hydrateConversations([nextDetail, item])
-    mergeConversation({ ...item, ...nextDetail, lastMessage: item.lastMessage, unreadCount: 0 })
+    mergeConversation({ ...item, ...nextDetail, lastMessage: item.lastMessage, unreadCount: 0 }, false)
     await scrollToBottom()
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '加载会话失败')
