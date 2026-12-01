@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { CopyDocument } from '@element-plus/icons-vue'
 import * as wallet from '@/api/wallet'
 import { fetchTeamAgents } from '@/api/domain-shop'
 import type { SiteItem, TeamAgent } from '@/api/wallet'
@@ -147,6 +148,32 @@ async function batchStop() {
   }
 }
 
+function copySiteUrl(row: SiteRow) {
+  const url = `https://${row.domain}`
+  const done = () => ElMessage.success('已复制 ' + url)
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(url).then(done).catch(() => fallbackCopy(url, done))
+  } else {
+    fallbackCopy(url, done)
+  }
+}
+
+function fallbackCopy(text: string, done: () => void) {
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.style.position = 'fixed'
+  ta.style.opacity = '0'
+  document.body.appendChild(ta)
+  ta.select()
+  try {
+    document.execCommand('copy')
+    done()
+  } catch {
+    ElMessage.error('复制失败，请手动复制')
+  }
+  document.body.removeChild(ta)
+}
+
 function openSite(row: SiteRow) {
   window.open(`https://${row.domain}`, '_blank', 'noopener')
 }
@@ -177,11 +204,23 @@ onMounted(load)
         </template>
       </el-table-column>
 
-      <el-table-column label="域名" min-width="180">
+      <el-table-column label="域名" min-width="210">
         <template #default="{ row }">
-          <el-link type="primary" :underline="false" :disabled="row.status === 'offline'" @click="openSite(row)">
-            {{ row.domain }}
-          </el-link>
+          <div class="domain-cell">
+            <el-link
+              type="primary"
+              :underline="false"
+              :disabled="row.status === 'offline'"
+              @click="openSite(row)"
+            >
+              {{ row.domain }}
+            </el-link>
+            <el-tooltip content="复制站点链接" placement="top" :show-after="300">
+              <el-button link size="small" class="copy-btn" @click.stop="copySiteUrl(row)">
+                <el-icon><CopyDocument /></el-icon>
+              </el-button>
+            </el-tooltip>
+          </div>
         </template>
       </el-table-column>
 
@@ -274,6 +313,9 @@ onMounted(load)
 h1 { font-size: 18px; margin: 0 0 6px; }
 .sub { margin: 0; color: #6b7c7c; font-size: 13px; }
 .tools { display: flex; gap: 8px; }
+.domain-cell { display: flex; align-items: center; gap: 6px; }
+.copy-btn { padding: 0 2px; color: #8a97a6; }
+.copy-btn:hover { color: #0b6e64; }
 .muted { color: #8a97a6; font-size: 12px; }
 .mono { font-family: ui-monospace, monospace; font-size: 12px; }
 .err { color: #e2483d; font-size: 12px; }
