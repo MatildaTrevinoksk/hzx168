@@ -227,7 +227,8 @@ async function bootstrap() {
   offline.value = false
   reserved.value = null
   splashReady.value = false
-  splashVisible.value = false
+  // 不要在这里重置 splashVisible：首帧就要显示开屏，
+  // 等 profile 回来再决定是否隐藏（没配开屏的客服在下面会关掉）
   profile.value = null
   messages.value = []
   conversationId.value = null
