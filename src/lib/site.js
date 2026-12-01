@@ -71,60 +71,8 @@ function buildIndexHtml({ domain, mode, embedUrl, chatSlug, splash }) {
   if (!/<title>/i.test(html)) html = html.replace('</head>', '<title>在线客服</title>\n</head>');
   html = html.replace(/\s*<meta\s+name=["']description["'][^>]*>/gi, '');
 
-  // 静态开屏骨架：Vue 挂载前就显示，避免白屏
-  const sp = splash || {};
-  const avatar = sp.avatar || '';
-  const watermark = sp.watermark || '在线客服';
-  const bg = sp.bg || '#0f766e';
-  const mark = (sp.name || watermark).slice(0, 1);
-
-  const skeleton = `
-<style>
-#hz-boot{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;
-  background:${bg};color:#fff;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
-  transition:opacity .35s ease}
-#hz-boot.hz-out{opacity:0;pointer-events:none}
-#hz-boot .hz-logo{width:96px;height:96px;border-radius:24px;overflow:hidden;background:rgba(255,255,255,.15);
-  display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:600;box-shadow:0 8px 28px rgba(0,0,0,.18)}
-#hz-boot .hz-logo img{width:100%;height:100%;object-fit:cover}
-#hz-boot .hz-t{margin-top:18px;font-size:16px;letter-spacing:.02em;opacity:.95}
-#hz-boot .hz-s{margin-top:8px;font-size:12px;opacity:.7}
-#hz-boot .hz-bar{margin-top:22px;width:160px;height:3px;border-radius:2px;background:rgba(255,255,255,.22);overflow:hidden}
-#hz-boot .hz-bar i{display:block;height:100%;width:35%;border-radius:2px;background:#fff;
-  animation:hzSlide 1.15s ease-in-out infinite}
-@keyframes hzSlide{0%{transform:translateX(-100%)}100%{transform:translateX(320%)}}
-</style>
-<div id="hz-boot">
-  <div class="hz-logo">${avatar ? `<img src="${avatar}" alt="">` : mark}</div>
-  <div class="hz-t">${watermark}</div>
-  <div class="hz-s">正在为您接入官方客服</div>
-  <div class="hz-bar"><i></i></div>
-</div>
-<script>
-(function(){
-  var el = document.getElementById('hz-boot');
-  if (!el) return;
-  function drop(){
-    if (!el || el.classList.contains('hz-out')) return;
-    el.classList.add('hz-out');
-    setTimeout(function(){ el && el.parentNode && el.parentNode.removeChild(el); }, 400);
-  }
-  // Vue 挂载后（#app 有内容）就移除骨架
-  var tries = 0;
-  var timer = setInterval(function(){
-    tries++;
-    var app = document.getElementById('app');
-    if ((app && app.children.length > 0) || tries > 60) {
-      clearInterval(timer);
-      setTimeout(drop, 120);
-    }
-  }, 100);
-  // 兜底：最多 8 秒
-  setTimeout(drop, 8000);
-})();
-</script>`;
-
-  return html.replace('</head>', skeleton + '\n</head>');
+  // 站点首帧不做额外装饰，开屏由前端 SplashScreen 负责
+  return html;
 }
 
 function nginxConf({ domain, siteDir, withSsl, withWww = false }) {
@@ -287,26 +235,8 @@ async function provision(siteId) {
 
     // 2) 目录 + 首页
     fs.mkdirSync(siteDir, { recursive: true });
-    // 取客服的开屏配置，用于静态骨架
-    let splash = null;
-    if (site.chat_slug) {
-      const ag = await pool.query(
-        'SELECT name, splash_enabled, splash_avatar, splash_watermark FROM agents WHERE chat_slug = $1 LIMIT 1',
-        [site.chat_slug]
-      );
-      const a = ag.rows[0];
-      if (a && a.splash_enabled) {
-        splash = {
-          name: a.name || '',
-          watermark: a.splash_watermark || '在线客服',
-          avatar: a.splash_avatar ? '/uploads' + String(a.splash_avatar).replace(/^\/uploads/, '') : '',
-          bg: '#0f766e',
-        };
-      }
-    }
-
     fs.writeFileSync(path.join(siteDir, 'index.html'), buildIndexHtml({
-      domain, mode: site.mode, embedUrl: site.embed_url, chatSlug: site.chat_slug, splash,
+      domain, mode: site.mode, embedUrl: site.embed_url, chatSlug: site.chat_slug,
     }), 'utf8');
 
     // 3) 先写 80 配置（www 是否包含，取决于解析）
