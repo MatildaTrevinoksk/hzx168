@@ -74,6 +74,9 @@ function onSplashDone() {
   splashVisible.value = false
 }
 
+const splashCovering = computed(() => splashVisible.value && splashEnabled.value)
+const showTopbar = computed(() => !splashCovering.value && !loading.value && !missing.value)
+
 const welcomeText = computed(
   () => `服务时间 ${serviceHoursText.value}，我们会尽快回复。`,
 )
@@ -177,19 +180,24 @@ async function markVisibleRead() {
   }
 }
 
+function friendlyMissingMessage(message: string) {
+  const text = message.trim()
+  if (text.includes('失效')) return '该对话链接已失效'
+  if (text.includes('客服不存在') || text.includes('已停用')) {
+    return '该客服不存在或已停用，请确认对话链接后重试。'
+  }
+  if (text.includes('请确认对话链接')) return '请确认对话链接后重试。'
+  if (!text || text === '请求失败' || /[A-Za-z]/.test(text)) return '网络异常，请稍后重试'
+  return text
+}
+
 function markMissing(error: unknown) {
   const message = error instanceof Error ? error.message : '该客服不存在或已停用，请确认对话链接后重试。'
   missing.value = true
   offline.value = false
   splashVisible.value = false
   splashReady.value = false
-  if (message.includes('失效')) {
-    missingMessage.value = '该对话链接已失效'
-  } else if (message.includes('客服不存在') || message.includes('已停用')) {
-    missingMessage.value = '该客服不存在或已停用，请确认对话链接后重试。'
-  } else {
-    missingMessage.value = message
-  }
+  missingMessage.value = friendlyMissingMessage(message)
 }
 
 async function loadReserve() {
@@ -388,6 +396,14 @@ watch(talkingWith, () => {
   if (profile.value) applyPageTitle()
 })
 
+watch(
+  () => !splashCovering.value && !loading.value && !missing.value && !offline.value,
+  (ready) => {
+    if (ready) void scrollToBottom()
+  },
+  { flush: 'post' },
+)
+
 let syncTimer: number | null = null
 let syncing = false
 
@@ -431,9 +447,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="page" :class="{ missing: missing && !loading }">
+  <div class="page" :class="{ missing: missing && !loading, 'no-topbar': !showTopbar }">
     <SplashScreen
-      v-if="splashVisible && splashEnabled"
+      v-if="splashCovering"
       :ready="splashReady"
       :enabled="splashEnabled"
       :title="splashBrand"
@@ -442,7 +458,7 @@ onUnmounted(() => {
       :thumb="splashAvatarThumb"
       @done="onSplashDone"
     />
-    <header class="topbar">
+    <header v-if="showTopbar" class="topbar">
       <div v-if="!missing && (profile || loading)" class="agent">
         <CsAvatar :size="32" :src="agentAvatar" :thumb="agentAvatarThumb" :name="agentName" />
         <div class="agent-meta">
@@ -452,12 +468,8 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <main class="stage">
-      <section v-if="loading" class="window" v-loading="true">
-        <div class="loading-label">正在进入会话…</div>
-      </section>
-
-      <section v-else-if="missing" class="empty-card">
+    <main v-if="!splashCovering" class="stage">
+      <section v-if="missing" class="empty-card error-card">
         <div class="brand-icon" aria-hidden="true">
           <CsAvatar :size="44" :src="agentAvatar" :thumb="agentAvatarThumb" :name="agentName" />
         </div>
@@ -470,6 +482,10 @@ onUnmounted(() => {
         <h1>当前不在服务时间</h1>
         <p>{{ agentName }} 的服务时间是 {{ serviceHoursText }}。</p>
         <OfflineReserveCard :reserved="reserved" :saving="reserveSaving" @submit="submitReserve" />
+      </section>
+
+      <section v-else-if="loading" class="window loading-view" v-loading="true">
+        <div class="loading-label">正在进入会话…</div>
       </section>
 
       <section v-else class="window">
@@ -1017,5 +1033,21 @@ onUnmounted(() => {
   .footnote {
     padding-bottom: 10px;
   }
+}
+
+.page.no-topbar {
+  background: #fff;
+}
+
+.page.no-topbar .stage,
+.page.no-topbar .error-card,
+.page.no-topbar .loading-view {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  border-radius: 0;
+  box-shadow: none;
 }
 </style>
