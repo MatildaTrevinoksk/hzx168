@@ -194,6 +194,26 @@ onBeforeUnmount(() => {
   opacity: 1;
 }
 
+.splash :deep(.watermark) {
+  z-index: 0;
+  -webkit-mask-image: radial-gradient(
+    ellipse 64% 56% at 50% 50%,
+    transparent 0%,
+    transparent 64%,
+    #000 88%
+  );
+  mask-image: radial-gradient(
+    ellipse 64% 56% at 50% 50%,
+    transparent 0%,
+    transparent 64%,
+    #000 88%
+  );
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+
 .shell {
   position: relative;
   z-index: 1;
@@ -247,27 +267,6 @@ onBeforeUnmount(() => {
   justify-content: center;
   box-shadow: 0 9px 28px rgba(11, 110, 100, 0.12);
   animation: pop 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.logo-wrap::before,
-.logo-wrap::after {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  pointer-events: none;
-  border-radius: inherit;
-}
-
-.logo-wrap::before {
-  inset: -13%;
-  border: 1px solid rgba(14, 143, 130, 0.18);
-  animation: orbit 4.8s linear infinite;
-}
-
-.logo-wrap::after {
-  inset: -25%;
-  border: 1px solid rgba(36, 210, 181, 0.18);
-  animation: orbit-reverse 7s linear infinite;
 }
 
 .logo-mark {
@@ -419,18 +418,6 @@ onBeforeUnmount(() => {
   }
 }
 
-@keyframes orbit {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes orbit-reverse {
-  to {
-    transform: rotate(-360deg);
-  }
-}
-
 @keyframes pop {
   from {
     transform: scale(0.72);
@@ -476,9 +463,7 @@ onBeforeUnmount(() => {
   .sub,
   .bar-label,
   .note,
-  .spinner,
-  .logo-wrap::before,
-  .logo-wrap::after {
+  .spinner {
     animation: none;
     transition: none;
   }
