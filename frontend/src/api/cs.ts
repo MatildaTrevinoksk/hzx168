@@ -1,6 +1,7 @@
 import type { ChannelProfile, ChatMessage, MessageType, UploadResult, VisitorSession } from '@/types'
 import { plainHttp, unwrap, withVisitorToken } from '@/api/http'
 import { detectVisitorDevice } from '@/utils/device'
+import { collectEntryPayload } from '@/utils/entry'
 import { compressImage } from '@/utils/image'
 
 export interface ReservedContact {
@@ -54,7 +55,11 @@ export async function openSession(slug: string, visitorToken?: string): Promise<
     model?: string
     platform?: string
     platformVersion?: string
-  } = {}
+    entryUrl?: string
+    pageUrl?: string
+    outerUrl?: string
+    referrer?: string
+  } = { ...collectEntryPayload() }
   if (visitorToken) body.visitorToken = visitorToken
   if (device.userAgent) body.userAgent = device.userAgent
   if (device.model) body.model = device.model
@@ -113,13 +118,41 @@ export async function submitReserve(
   slug: string,
   payload: { name: string; phone: string; visitorToken?: string },
 ): Promise<ReservedContact> {
-  const body: { name: string; phone: string; visitorToken?: string } = {
+  const body: {
+    name: string
+    phone: string
+    visitorToken?: string
+    entryUrl?: string
+    pageUrl?: string
+    outerUrl?: string
+    referrer?: string
+  } = {
     name: payload.name,
     phone: payload.phone,
+    ...collectEntryPayload(),
   }
   if (payload.visitorToken) body.visitorToken = payload.visitorToken
   const { data } = await plainHttp.post(`/cs/${encodeURIComponent(slug)}/reserve`, body)
   const row = parseReserved(unwrap<Record<string, unknown>>(data))
   if (!row) throw new Error('预留失败，请稍后重试')
   return row
+}
+
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }]
+
+// 线上 GET /api/cs/webrtc-config → {code:0,data:{iceServers:[google stun, qq stun, turn(含 username/credential)]}}；原样透传，不过滤凭据
+// 带客服/访客 Bearer 即可；失败时回退公共 STUN
+export async function fetchWebRtcConfig(token: string): Promise<{ iceServers: RTCIceServer[] }> {
+  try {
+    const { data } = await withVisitorToken(token).get('/cs/webrtc-config')
+    const raw = unwrap<{ iceServers?: RTCIceServer[] } | RTCIceServer[] | null>(data) as
+      | { iceServers?: RTCIceServer[] }
+      | RTCIceServer[]
+      | null
+    const list = Array.isArray(raw) ? raw : raw?.iceServers
+    const valid = Array.isArray(list) ? list.filter((item) => item && item.urls) : []
+    return { iceServers: valid.length ? valid : DEFAULT_ICE_SERVERS }
+  } catch {
+    return { iceServers: DEFAULT_ICE_SERVERS }
+  }
 }

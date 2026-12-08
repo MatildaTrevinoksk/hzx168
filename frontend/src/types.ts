@@ -170,6 +170,7 @@ export interface Conversation {
   deviceOs?: string
   deviceBrowser?: string
   deviceType?: string
+  entryUrl?: string
   remark: string
   reservedName?: string
   reservedPhone?: string
@@ -198,6 +199,7 @@ export interface ConversationDetail {
   deviceOs?: string
   deviceBrowser?: string
   deviceType?: string
+  entryUrl?: string
   remark: string
   reservedName?: string
   reservedPhone?: string
