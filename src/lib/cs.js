@@ -768,6 +768,121 @@ async function getOrCreateConversation({ ownerType, ownerId, teamId, visitorId }
   return { conversation: again.rows[0], created: false };
 }
 
+const ENTRY_URL_MAX = 2048;
+const OWN_ENTRY_DOMAIN_TTL_MS = 60 * 1000;
+let ownEntryDomainCache = { at: 0, set: null };
+
+function normalizeEntryUrl(raw) {
+  if (raw == null) return '';
+  const s = String(raw).trim();
+  if (!s || s.length > ENTRY_URL_MAX) return '';
+  let u;
+  try {
+    u = new URL(s);
+  } catch {
+    return '';
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+  if (!u.hostname) return '';
+  if (u.pathname.startsWith('/api/')) return '';
+  u.username = '';
+  u.password = '';
+  u.hash = '';
+  return u.toString().slice(0, ENTRY_URL_MAX);
+}
+
+function entryUrlHost(url) {
+  try {
+    return normalizeDomain(new URL(url).hostname);
+  } catch {
+    return '';
+  }
+}
+
+async function loadOwnEntryDomains() {
+  const set = new Set();
+  const originHost = normalizeDomain(PUBLIC_ORIGIN);
+  if (originHost) set.add(originHost);
+  set.add('hzx168.cc');
+  const { rows } = await pool.query(
+    `SELECT domain FROM team_domains
+     UNION
+     SELECT domain FROM user_sites WHERE status <> 'deleted'`
+  );
+  for (const row of rows) {
+    const domain = normalizeDomain(row.domain);
+    if (domain) set.add(domain);
+  }
+  return set;
+}
+
+async function getOwnEntryDomains() {
+  if (ownEntryDomainCache.set && Date.now() - ownEntryDomainCache.at < OWN_ENTRY_DOMAIN_TTL_MS) {
+    return ownEntryDomainCache.set;
+  }
+  const set = await loadOwnEntryDomains();
+  ownEntryDomainCache = { at: Date.now(), set };
+  return set;
+}
+
+function isOwnEntryUrl(url, ownDomains) {
+  const host = entryUrlHost(url);
+  return !!(host && ownDomains && ownDomains.has(host));
+}
+
+/** 工作台展示：只返回我们自己站点的链接，外站来源一律视为没有。 */
+function visibleEntryUrl(raw, ownDomains) {
+  const n = normalizeEntryUrl(raw);
+  if (!n) return '';
+  const domains = ownDomains || (ownEntryDomainCache && ownEntryDomainCache.set);
+  if (!domains) return '';
+  return isOwnEntryUrl(n, domains) ? n : '';
+}
+
+/** 只收集我们自己的域名。短链/iframe 外层若也是我们的站点则优先，外站跳转一律忽略。 */
+function collectEntryUrl(req, ownDomains) {
+  const b = (req && req.body) || {};
+  const headerReferer = req && typeof req.get === 'function' ? (req.get('referer') || req.get('referrer') || '') : '';
+  const ordered = [
+    b.outerUrl,
+    b.outer,
+    b.parentUrl,
+    b.parent,
+    b.entryUrl,
+    b.entry_url,
+    b.sourceUrl,
+    b.source,
+    b.referrer,
+    b.referer,
+    headerReferer,
+  ];
+  for (const c of ordered) {
+    const n = normalizeEntryUrl(c);
+    if (n && isOwnEntryUrl(n, ownDomains)) return n;
+  }
+  return '';
+}
+
+/**
+ * 只在首次写入我们自己的链接。
+ * 已写入外站链接时，若这次拿到了自己的链接则改过来，否则清空，避免工作台露出外站。
+ */
+async function rememberEntryUrl(conversation, req) {
+  if (!conversation || !conversation.id) return conversation;
+  const own = await getOwnEntryDomains();
+  const stored = visibleEntryUrl(conversation.entry_url, own);
+  if (stored) return { ...conversation, entry_url: stored };
+  const url = collectEntryUrl(req, own);
+  const { rows } = await pool.query(
+    `UPDATE conversations
+        SET entry_url = $1
+      WHERE id = $2
+      RETURNING *`,
+    [url, conversation.id]
+  );
+  return rows[0] ? { ...conversation, ...rows[0] } : { ...conversation, entry_url: url };
+}
+
 
 async function touchVisitorDevice(visitor, req) {
   if (!visitor || !visitor.id) return visitor;
@@ -788,6 +903,7 @@ async function touchVisitorDevice(visitor, req) {
 }
 
 async function conversationForStaff(id, staff) {
+  await getOwnEntryDomains();
   const { rows } = await pool.query(
     `SELECT c.*,
             v.public_id AS visitor_public_id,
@@ -834,6 +950,7 @@ function publicConversation(row) {
     deviceType: row.device_type || '',
     deviceOs: row.device_os || '',
     deviceBrowser: row.device_browser || '',
+    entryUrl: visibleEntryUrl(row.entry_url),
     remark: row.remark || '',
     remarkUpdatedAt: row.remark_updated_at || null,
     reservedName: row.reserved_name || '',
@@ -850,6 +967,7 @@ function publicConversation(row) {
 }
 
 async function listConversations({ teamId, agentId, actorType, actorId, keyword, page, pageSize, status }) {
+  await getOwnEntryDomains();
   const params = [];
   let where = 'WHERE c.team_id = $1';
   params.push(teamId);
@@ -1308,6 +1426,10 @@ module.exports = {
   removeTeamDomain,
   touchVisitorDevice,
   getOrCreateConversation,
+  collectEntryUrl,
+  rememberEntryUrl,
+  visibleEntryUrl,
+  getOwnEntryDomains,
   conversationForStaff,
   publicConversation,
   listConversations,

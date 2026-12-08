@@ -2,12 +2,20 @@ const { WebSocketServer } = require('ws');
 const jwt = require('jsonwebtoken');
 const { pool } = require('./db/pool');
 const { serializeMessage } = require('./lib/cs');
+const crypto = require('crypto');
 
 const rooms = new Map();
 const agentSockets = new Map();
 const teamSockets = new Map();
 const visitorSockets = new Map();
 const teamStaffSockets = new Map();
+
+/** @type {Map<string, object>} */
+const callsById = new Map();
+/** @type {Map<number, string>} conversationId -> callId */
+const callByConversation = new Map();
+
+const CALL_RING_TIMEOUT_MS = 60 * 1000;
 
 function setAdd(map, key, socket) {
   if (key === undefined || key === null) return;
@@ -28,6 +36,25 @@ function setHas(map, key) {
   return !!(set && set.size > 0);
 }
 
+function isSocketOpen(socket) {
+  return !!socket && socket.readyState === 1;
+}
+
+// Count only sockets that are actually OPEN (readyState === 1).
+// Half-dead sockets (closing/closed but not yet removed from the set) are not counted.
+function countOpen(set) {
+  if (!set) return 0;
+  let n = 0;
+  for (const socket of set) {
+    if (isSocketOpen(socket)) n += 1;
+  }
+  return n;
+}
+
+function setHasOpen(map, key) {
+  return countOpen(map.get(key)) > 0;
+}
+
 function roomAdd(conversationId, socket) {
   setAdd(rooms, Number(conversationId), socket);
 }
@@ -39,20 +66,31 @@ function roomRemove(socket) {
 }
 
 function isAgentOnline(agentId) {
-  return setHas(agentSockets, Number(agentId));
+  return setHasOpen(agentSockets, Number(agentId));
 }
 
 function isTeamOnline(teamId) {
-  return setHas(teamSockets, Number(teamId));
+  return setHasOpen(teamSockets, Number(teamId));
 }
 
 function isVisitorOnline(conversationId) {
-  return setHas(visitorSockets, Number(conversationId));
+  if (setHasOpen(visitorSockets, Number(conversationId))) return true;
+  // socketsForParty(visitor) also delivers via the conversation room, so keep online check consistent
+  const room = rooms.get(Number(conversationId));
+  if (!room) return false;
+  for (const socket of room) {
+    if (socket.actorType === 'visitor' && isSocketOpen(socket)) return true;
+  }
+  return false;
 }
 
 function send(socket, payload) {
-  if (socket.readyState === 1) {
+  if (!socket || socket.readyState !== 1) return false;
+  try {
     socket.send(JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -118,6 +156,365 @@ function broadcast(conversation, payload) {
     } else {
       send(socket, payload);
     }
+  }
+}
+
+function partyFromAuth(auth) {
+  if (!auth) return null;
+  if (auth.actorType === 'visitor') {
+    return { actorType: 'visitor', id: Number(auth.conversationId) };
+  }
+  if (auth.actorType === 'agent') {
+    return { actorType: 'agent', id: Number(auth.agentId) };
+  }
+  if (auth.actorType === 'team') {
+    return { actorType: 'team', id: Number(auth.teamId) };
+  }
+  return null;
+}
+
+function partyKey(party) {
+  if (!party) return '';
+  return `${party.actorType}:${Number(party.id)}`;
+}
+
+function sameParty(a, b) {
+  return partyKey(a) === partyKey(b);
+}
+
+function peerPartyForConversation(conversation, fromParty) {
+  const visitorParty = { actorType: 'visitor', id: Number(conversation.id) };
+  if (fromParty.actorType === 'visitor') {
+    if (conversation.owner_type === 'agent') {
+      return { actorType: 'agent', id: Number(conversation.owner_id) };
+    }
+    return { actorType: 'team', id: Number(conversation.team_id) };
+  }
+  return visitorParty;
+}
+
+function isPartyOnline(party) {
+  if (!party) return false;
+  if (party.actorType === 'visitor') return isVisitorOnline(party.id);
+  if (party.actorType === 'agent') return isAgentOnline(party.id);
+  if (party.actorType === 'team') {
+    return isTeamOnline(party.id) || setHasOpen(teamStaffSockets, Number(party.id));
+  }
+  return false;
+}
+
+function socketsForParty(party, conversation) {
+  const out = new Set();
+  if (!party) return out;
+  if (party.actorType === 'visitor') {
+    const set = visitorSockets.get(Number(party.id));
+    if (set) for (const s of set) out.add(s);
+    const room = rooms.get(Number(conversation.id));
+    if (room) {
+      for (const s of room) {
+        if (s.actorType === 'visitor') out.add(s);
+      }
+    }
+    return out;
+  }
+  if (party.actorType === 'agent') {
+    const set = agentSockets.get(Number(party.id));
+    if (set) for (const s of set) out.add(s);
+    return out;
+  }
+  if (party.actorType === 'team') {
+    const staff = teamStaffSockets.get(Number(party.id));
+    if (staff) {
+      for (const s of staff) {
+        if (s.auth && s.auth.actorType === 'team') out.add(s);
+      }
+    }
+    const team = teamSockets.get(Number(party.id));
+    if (team) for (const s of team) out.add(s);
+    return out;
+  }
+  return out;
+}
+
+// Returns number of sockets the payload was actually written to.
+function sendToParty(party, conversation, payload) {
+  let delivered = 0;
+  for (const socket of socketsForParty(party, conversation)) {
+    if (!isSocketOpen(socket)) continue;
+    if (send(socket, payload)) delivered += 1;
+  }
+  return delivered;
+}
+
+function callConversation(call) {
+  return { id: call.conversationId, team_id: call.teamId, owner_type: call.ownerType, owner_id: call.ownerId };
+}
+
+// Open-socket count for a call party (same target set used for delivery).
+function partyLabel(party) {
+  if (!party) return '-';
+  return `${party.actorType}:${Number(party.id)}`;
+}
+
+function addPartyCount(counts, party, n) {
+  if (!party) return;
+  if (party.actorType === 'visitor') counts.visitor += n;
+  else if (party.actorType === 'agent') counts.agent += n;
+  else if (party.actorType === 'team') counts.team += n;
+}
+
+// One log line per call.* delivery. No tokens / SDP / ICE contents are logged.
+function logCallDelivery(payload, call, counts, extra) {
+  const event = payload && payload.event ? String(payload.event) : '';
+  if (!event.startsWith('call.')) return;
+  const data = payload && payload.data && typeof payload.data === 'object' ? payload.data : {};
+  const callId = (call && call.id) || data.callId || '-';
+  const conversationId = (call && call.conversationId) || data.conversationId || '-';
+  const parts = [
+    '[call-delivery]',
+    `event=${event}`,
+    `callId=${callId}`,
+    `conversationId=${conversationId}`,
+    `from=${partyLabel(call && call.from)}`,
+    `to=${partyLabel(call && call.to)}`,
+    `deliveredAgentCount=${counts.agent}`,
+    `deliveredVisitorCount=${counts.visitor}`,
+    `deliveredTeamCount=${counts.team}`,
+  ];
+  if (data.reason) parts.push(`reason=${String(data.reason)}`);
+  if (extra) parts.push(extra);
+  console.log(parts.join(' '));
+}
+
+// Returns { agent, visitor, team } delivered socket counts.
+function sendToCallParties(call, payload, exceptParty) {
+  const conversation = callConversation(call);
+  const counts = { agent: 0, visitor: 0, team: 0 };
+  for (const party of [call.from, call.to]) {
+    if (exceptParty && sameParty(party, exceptParty)) continue;
+    addPartyCount(counts, party, sendToParty(party, conversation, payload));
+  }
+  logCallDelivery(payload, call, counts);
+  return counts;
+}
+
+function deliveredCountForPartyKind(counts, party) {
+  if (!party || !counts) return 0;
+  if (party.actorType === 'visitor') return counts.visitor;
+  if (party.actorType === 'agent') return counts.agent;
+  if (party.actorType === 'team') return counts.team;
+  return 0;
+}
+
+function clearCallTimer(call) {
+  if (call && call.timer) {
+    clearTimeout(call.timer);
+    call.timer = null;
+  }
+}
+
+function removeCall(call, reason) {
+  if (!call || call.status === 'ended') return;
+  clearCallTimer(call);
+  call.status = 'ended';
+  callsById.delete(call.id);
+  const current = callByConversation.get(Number(call.conversationId));
+  if (current === call.id) callByConversation.delete(Number(call.conversationId));
+  sendToCallParties(call, {
+    event: 'call.ended',
+    data: { callId: call.id, reason: reason || 'ended' },
+  });
+}
+
+function failCallInvite(socket, conversationId, reason, callId) {
+  const payload = {
+    event: 'call.failed',
+    data: {
+      callId: callId || undefined,
+      conversationId: Number(conversationId) || undefined,
+      reason,
+    },
+  };
+  const ok = send(socket, payload);
+  const counts = { agent: 0, visitor: 0, team: 0 };
+  addPartyCount(counts, partyFromAuth(socket && socket.auth), ok ? 1 : 0);
+  const call = callId ? callsById.get(String(callId)) : null;
+  logCallDelivery(payload, call || null, counts, `target=${partyLabel(partyFromAuth(socket && socket.auth))}`);
+}
+
+async function loadConversation(conversationId) {
+  const { rows } = await pool.query('SELECT * FROM conversations WHERE id = $1', [Number(conversationId)]);
+  return rows[0] || null;
+}
+
+function canJoin(auth, conversation) {
+  if (auth.actorType === 'visitor') return conversation.id === auth.conversationId;
+  if (auth.actorType === 'team') return conversation.team_id === auth.teamId;
+  if (auth.actorType === 'agent') {
+    return conversation.owner_type === 'agent' && conversation.owner_id === auth.agentId;
+  }
+  return false;
+}
+
+function getCallForSocket(socket, callId) {
+  const call = callsById.get(String(callId || ''));
+  if (!call || call.status === 'ended') return null;
+  const me = partyFromAuth(socket.auth);
+  if (!me) return null;
+  if (!sameParty(me, call.from) && !sameParty(me, call.to)) return null;
+  return call;
+}
+
+async function handleCallInvite(socket, payload) {
+  const conversationId = Number(payload.conversationId || socket.conversationId);
+  if (!conversationId) {
+    failCallInvite(socket, conversationId, 'error');
+    return;
+  }
+  const conversation = await loadConversation(conversationId);
+  if (!conversation || !canJoin(socket.auth, conversation)) {
+    failCallInvite(socket, conversationId, 'denied');
+    return;
+  }
+  if (callByConversation.has(conversationId)) {
+    failCallInvite(socket, conversationId, 'busy');
+    return;
+  }
+  const from = partyFromAuth(socket.auth);
+  if (!from) {
+    failCallInvite(socket, conversationId, 'denied');
+    return;
+  }
+  const to = peerPartyForConversation(conversation, from);
+  if (!isPartyOnline(to)) {
+    failCallInvite(socket, conversationId, 'offline');
+    return;
+  }
+  const callId = crypto.randomUUID();
+  const call = {
+    id: callId,
+    conversationId,
+    teamId: Number(conversation.team_id),
+    ownerType: conversation.owner_type || '',
+    ownerId: Number(conversation.owner_id || 0),
+    from,
+    to,
+    status: 'ringing',
+    timer: null,
+  };
+  call.timer = setTimeout(() => {
+    const current = callsById.get(callId);
+    if (current && current.status === 'ringing') removeCall(current, 'timeout');
+  }, CALL_RING_TIMEOUT_MS);
+  callsById.set(callId, call);
+  callByConversation.set(conversationId, callId);
+  socket.conversationId = conversationId;
+  roomAdd(conversationId, socket);
+  const ringing = {
+    event: 'call.ringing',
+    data: {
+      callId,
+      conversationId,
+      from,
+      to,
+    },
+  };
+  const delivered = sendToCallParties(call, ringing);
+  // Callee had no OPEN socket that actually received call.ringing (half-dead socket counted as online,
+  // or socket dropped between the online check and the send): end right away instead of ringing 60s.
+  if (deliveredCountForPartyKind(delivered, call.to) === 0) {
+    removeCall(call, 'offline');
+  }
+}
+
+function handleCallAccept(socket, payload) {
+  const call = getCallForSocket(socket, payload.callId);
+  if (!call) {
+    failCallInvite(socket, socket.conversationId, 'error', payload.callId);
+    return;
+  }
+  const me = partyFromAuth(socket.auth);
+  if (!sameParty(me, call.to) || call.status !== 'ringing') {
+    failCallInvite(socket, call.conversationId, 'busy', call.id);
+    return;
+  }
+  clearCallTimer(call);
+  call.status = 'active';
+  sendToCallParties(call, { event: 'call.accepted', data: { callId: call.id } });
+}
+
+function handleCallReject(socket, payload) {
+  const call = getCallForSocket(socket, payload.callId);
+  if (!call) return;
+  const me = partyFromAuth(socket.auth);
+  if (!sameParty(me, call.to) || call.status !== 'ringing') return;
+  clearCallTimer(call);
+  call.status = 'ended';
+  callsById.delete(call.id);
+  callByConversation.delete(Number(call.conversationId));
+  sendToCallParties(call, { event: 'call.rejected', data: { callId: call.id } });
+}
+
+function handleCallCancel(socket, payload) {
+  const call = getCallForSocket(socket, payload.callId);
+  if (!call) return;
+  const me = partyFromAuth(socket.auth);
+  if (!sameParty(me, call.from) || call.status !== 'ringing') return;
+  clearCallTimer(call);
+  call.status = 'ended';
+  callsById.delete(call.id);
+  callByConversation.delete(Number(call.conversationId));
+  sendToCallParties(call, { event: 'call.canceled', data: { callId: call.id } });
+}
+
+function handleCallHangup(socket, payload) {
+  const call = getCallForSocket(socket, payload.callId);
+  if (!call) return;
+  removeCall(call, 'hangup');
+}
+
+function handleCallSignal(socket, payload, eventName) {
+  const call = getCallForSocket(socket, payload.callId);
+  if (!call || call.status === 'ended') return;
+  if (eventName !== 'call.ice' && call.status !== 'active' && call.status !== 'ringing') return;
+  const me = partyFromAuth(socket.auth);
+  const peer = sameParty(me, call.from) ? call.to : call.from;
+  const conversation = {
+    id: call.conversationId,
+    team_id: call.teamId,
+    owner_type: call.ownerType,
+    owner_id: call.ownerId,
+  };
+  const data = { callId: call.id };
+  if (eventName === 'call.offer' || eventName === 'call.answer') {
+    if (!payload.sdp) return;
+    data.sdp = payload.sdp;
+  } else if (eventName === 'call.ice') {
+    if (payload.candidate === undefined) return;
+    data.candidate = payload.candidate;
+  } else {
+    return;
+  }
+  const n = sendToParty(peer, conversation, { event: eventName, data });
+  const counts = { agent: 0, visitor: 0, team: 0 };
+  addPartyCount(counts, peer, n);
+  logCallDelivery({ event: eventName, data: { callId: call.id } }, call, counts);
+}
+
+function endCallsForSocket(socket) {
+  const me = partyFromAuth(socket.auth);
+  if (!me) return;
+  for (const call of [...callsById.values()]) {
+    if (!sameParty(me, call.from) && !sameParty(me, call.to)) continue;
+    // only end if this party has no remaining sockets
+    const conversation = {
+      id: call.conversationId,
+      team_id: call.teamId,
+      owner_type: call.ownerType,
+      owner_id: call.ownerId,
+    };
+    if (socketsForParty(me, conversation).size > 0) continue;
+    removeCall(call, 'offline');
   }
 }
 
@@ -223,13 +620,66 @@ async function authorize(token) {
   throw new Error('invalid');
 }
 
-function canJoin(auth, conversation) {
-  if (auth.actorType === 'visitor') return conversation.id === auth.conversationId;
-  if (auth.actorType === 'team') return conversation.team_id === auth.teamId;
-  if (auth.actorType === 'agent') {
-    return conversation.owner_type === 'agent' && conversation.owner_id === auth.agentId;
+function unwrapCallPayload(payload) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const data = payload.data && typeof payload.data === 'object' ? payload.data : null;
+  if (!data) return payload;
+  return {
+    ...data,
+    ...payload,
+    conversationId: payload.conversationId ?? data.conversationId,
+    callId: payload.callId ?? data.callId,
+    sdp: payload.sdp ?? data.sdp,
+    candidate: payload.candidate !== undefined ? payload.candidate : data.candidate,
+  };
+}
+
+async function handleSocketMessage(socket, payload) {
+  const event = payload && payload.event;
+  if (!event) return;
+  if (String(event).startsWith('call.')) payload = unwrapCallPayload(payload);
+
+  if (event === 'join') {
+    if (!payload.conversationId) return;
+    try {
+      const conversation = await loadConversation(payload.conversationId);
+      if (!conversation || !canJoin(socket.auth, conversation)) {
+        send(socket, { event: 'error', message: '没有权限' });
+        return;
+      }
+      roomRemove(socket);
+      socket.conversationId = conversation.id;
+      roomAdd(conversation.id, socket);
+      send(socket, { event: 'joined', data: { conversationId: conversation.id } });
+    } catch (err) {
+      console.error(err);
+    }
+    return;
   }
-  return false;
+
+  if (event === 'call.invite') {
+    await handleCallInvite(socket, payload);
+    return;
+  }
+  if (event === 'call.accept') {
+    handleCallAccept(socket, payload);
+    return;
+  }
+  if (event === 'call.reject') {
+    handleCallReject(socket, payload);
+    return;
+  }
+  if (event === 'call.cancel') {
+    handleCallCancel(socket, payload);
+    return;
+  }
+  if (event === 'call.hangup') {
+    handleCallHangup(socket, payload);
+    return;
+  }
+  if (event === 'call.offer' || event === 'call.answer' || event === 'call.ice') {
+    handleCallSignal(socket, payload, event);
+  }
 }
 
 function attachWs(server) {
@@ -270,26 +720,21 @@ function attachWs(server) {
       } catch {
         return;
       }
-      if (payload.event !== 'join' || !payload.conversationId) return;
       try {
-        const { rows } = await pool.query('SELECT * FROM conversations WHERE id = $1', [Number(payload.conversationId)]);
-        const conversation = rows[0];
-        if (!conversation || !canJoin(socket.auth, conversation)) {
-          send(socket, { event: 'error', message: '没有权限' });
-          return;
-        }
-        roomRemove(socket);
-        socket.conversationId = conversation.id;
-        roomAdd(conversation.id, socket);
-        send(socket, { event: 'joined', data: { conversationId: conversation.id } });
+        await handleSocketMessage(socket, payload);
       } catch (err) {
-        console.error(err);
+        console.error('[ws] call/message handler failed', err);
+        send(socket, {
+          event: 'call.failed',
+          data: { reason: 'error', conversationId: socket.conversationId },
+        });
       }
     });
 
     socket.on('close', () => {
       roomRemove(socket);
       detachPresence(socket);
+      endCallsForSocket(socket);
     });
   });
   return wss;
