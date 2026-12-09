@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ChatWatermark from '@/components/cs/ChatWatermark.vue'
 import { initialOf, resolveMediaUrl } from '@/utils/chat'
 
@@ -10,6 +10,7 @@ const props = defineProps<{
   watermark: string
   avatar?: string
   thumb?: string
+  fallbackAvatar?: string
 }>()
 
 const emit = defineEmits<{ done: [] }>()
@@ -21,13 +22,51 @@ const label = ref('安全连接中…')
 const startedAt = Date.now()
 const MIN_MS = 3000
 
-const titleText = computed(() => props.title?.trim() || props.watermark.trim() || '在线客服')
+const titleText = computed(() => props.title?.trim() || props.watermark.trim())
 const mark = computed(() => initialOf(titleText.value) || '客')
-const displayAvatar = computed(() => resolveMediaUrl(props.thumb || props.avatar || ''))
+const avatarCandidates = computed(() => {
+  const seen = new Set<string>()
+  const list: string[] = []
+  for (const raw of [props.thumb, props.avatar, props.fallbackAvatar]) {
+    const url = resolveMediaUrl((raw || '').trim())
+    if (!url || seen.has(url)) continue
+    seen.add(url)
+    list.push(url)
+  }
+  return list
+})
+const candidateIndex = ref(0)
+const displayAvatar = computed(() => avatarCandidates.value[candidateIndex.value] || '')
 const avatarReady = ref(false)
-watch(displayAvatar, () => { avatarReady.value = false })
+const avatarEl = ref<HTMLImageElement | null>(null)
+
+function syncAvatarReady() {
+  const img = avatarEl.value
+  if (img && img.complete && img.naturalWidth > 0) avatarReady.value = true
+}
+
+function onAvatarError() {
+  avatarReady.value = false
+  if (candidateIndex.value < avatarCandidates.value.length - 1) {
+    candidateIndex.value += 1
+    return
+  }
+}
+
+watch(avatarCandidates, async () => {
+  candidateIndex.value = 0
+  avatarReady.value = false
+  await nextTick()
+  syncAvatarReady()
+})
+watch(displayAvatar, async () => {
+  avatarReady.value = false
+  await nextTick()
+  syncAvatarReady()
+})
+onMounted(syncAvatarReady)
 const watermarkText = computed(() => props.watermark.trim() || titleText.value)
-const showWatermarkTip = computed(() => watermarkText.value !== '在线客服')
+const showWatermarkTip = computed(() => !!watermarkText.value && watermarkText.value !== '在线客服')
 
 const STEPS = [
   { at: 0, label: '安全连接中…' },
@@ -91,26 +130,28 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="!gone" class="splash" :class="{ hiding }">
-    <ChatWatermark :text="watermarkText" />
+    <ChatWatermark v-if="watermarkText" :key="watermarkText" :text="watermarkText" />
     <div class="wash" />
     <div class="shell">
       <div class="logo-row">
         <div class="logo-wrap">
           <div class="logo-mark">
-            <span class="fallback">{{ mark }}</span>
+            <span v-show="!avatarReady" class="fallback">{{ mark }}</span>
             <img
               v-if="displayAvatar"
+              ref="avatarEl"
+              :key="displayAvatar"
               :src="displayAvatar"
               alt=""
               :class="{ ready: avatarReady }"
               @load="avatarReady = true"
-              @error="avatarReady = false"
+              @error="onAvatarError"
             />
           </div>
         </div>
         <div class="secure" aria-hidden="true"><i></i>SECURE</div>
       </div>
-      <div class="brand">{{ titleText }}</div>
+      <div v-if="titleText" class="brand">{{ titleText }}</div>
       <div class="tagline">官方在线客服中心</div>
       <div class="tip">正在为您接入官方客服</div>
       <div class="sub">系统正在为您安全接入，请稍候，<br />即将为您转接专属客服</div>
@@ -194,6 +235,26 @@ onBeforeUnmount(() => {
   opacity: 1;
 }
 
+.splash :deep(.watermark) {
+  z-index: 0;
+  -webkit-mask-image: radial-gradient(
+    ellipse 64% 56% at 50% 50%,
+    transparent 0%,
+    transparent 64%,
+    #000 88%
+  );
+  mask-image: radial-gradient(
+    ellipse 64% 56% at 50% 50%,
+    transparent 0%,
+    transparent 64%,
+    #000 88%
+  );
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+
 .shell {
   position: relative;
   z-index: 1;
@@ -202,6 +263,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
+  padding: 12px 8px 8px;
+  background: radial-gradient(ellipse 92% 78% at 50% 42%, #fff 0%, #fff 58%, rgba(255, 255, 255, 0) 80%);
 }
 
 .logo-row {
@@ -249,27 +312,6 @@ onBeforeUnmount(() => {
   animation: pop 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.logo-wrap::before,
-.logo-wrap::after {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  pointer-events: none;
-  border-radius: inherit;
-}
-
-.logo-wrap::before {
-  inset: -13%;
-  border: 1px solid rgba(14, 143, 130, 0.18);
-  animation: orbit 4.8s linear infinite;
-}
-
-.logo-wrap::after {
-  inset: -25%;
-  border: 1px solid rgba(36, 210, 181, 0.18);
-  animation: orbit-reverse 7s linear infinite;
-}
-
 .logo-mark {
   position: relative;
   display: flex;
@@ -289,7 +331,7 @@ onBeforeUnmount(() => {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   object-position: center;
   opacity: 0;
   transition: opacity 0.18s ease;
@@ -316,13 +358,13 @@ onBeforeUnmount(() => {
 .brand {
   width: min(92vw, 360px);
   margin: 0;
-  color: var(--qs-ink);
+  color: #1b212b;
   font-size: clamp(21px, 5.5vw, 28px);
   font-weight: 800;
   line-height: 1.35;
   letter-spacing: 0.08em;
   word-break: keep-all;
-  animation: fade 0.8s 0.15s both;
+  opacity: 1; animation: fade 0.8s ease-out both;
 }
 
 .tagline {
@@ -332,7 +374,7 @@ onBeforeUnmount(() => {
   font-size: clamp(12px, 3.2vw, 14px);
   line-height: 1.7;
   letter-spacing: 0.12em;
-  animation: fade 0.8s 0.25s both;
+  opacity: 1; animation: fade 0.8s ease-out both;
 }
 
 .tip {
@@ -342,7 +384,7 @@ onBeforeUnmount(() => {
   font-size: clamp(14px, 3.8vw, 16px);
   font-weight: 700;
   line-height: 1.6;
-  animation: fade 0.8s 0.35s both;
+  opacity: 1; animation: fade 0.8s ease-out both;
 }
 
 .sub {
@@ -351,7 +393,7 @@ onBeforeUnmount(() => {
   color: var(--qs-muted);
   font-size: clamp(12px, 3.1vw, 13px);
   line-height: 1.65;
-  animation: fade 0.8s 0.45s both;
+  opacity: 1; animation: fade 0.8s ease-out both;
 }
 
 .spinner {
@@ -388,7 +430,7 @@ onBeforeUnmount(() => {
   color: var(--qs-ink);
   font-size: 12px;
   letter-spacing: 0.04em;
-  animation: fade 0.8s 0.5s both;
+  opacity: 1; animation: fade 0.8s ease-out both;
 }
 
 .note {
@@ -398,7 +440,7 @@ onBeforeUnmount(() => {
   font-size: clamp(11px, 2.8vw, 12px);
   line-height: 1.6;
   letter-spacing: 0.04em;
-  animation: fade 0.8s 0.6s both;
+  opacity: 1; animation: fade 0.8s ease-out both;
 }
 
 .note em {
@@ -419,18 +461,6 @@ onBeforeUnmount(() => {
   }
 }
 
-@keyframes orbit {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes orbit-reverse {
-  to {
-    transform: rotate(-360deg);
-  }
-}
-
 @keyframes pop {
   from {
     transform: scale(0.72);
@@ -444,8 +474,8 @@ onBeforeUnmount(() => {
 
 @keyframes fade {
   from {
-    opacity: 0;
-    transform: translateY(8px);
+    opacity: 0.55;
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -476,9 +506,7 @@ onBeforeUnmount(() => {
   .sub,
   .bar-label,
   .note,
-  .spinner,
-  .logo-wrap::before,
-  .logo-wrap::after {
+  .spinner {
     animation: none;
     transition: none;
   }

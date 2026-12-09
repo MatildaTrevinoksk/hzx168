@@ -6,7 +6,11 @@ import Composer from '@/components/chat/Composer.vue'
 import ConversationList from '@/components/chat/ConversationList.vue'
 import MessageBubble from '@/components/chat/MessageBubble.vue'
 import VisitorSidePanel from '@/components/chat/VisitorSidePanel.vue'
+import VoiceCallButton from '@/components/chat/VoiceCallButton.vue'
+import VoiceCallOverlay from '@/components/chat/VoiceCallOverlay.vue'
+import * as csApi from '@/api/cs'
 import { useChatSocket } from '@/composables/useChatSocket'
+import { useVoiceCall } from '@/composables/useVoiceCall'
 import { usePresenceStore } from '@/stores/presence'
 import type { ChatMessage, Conversation, ConversationDetail, MessageType, StaffChatApi } from '@/types'
 import { fileMessageContent, welcomePair, formatDateTime, reservedParts } from '@/utils/chat'
@@ -162,6 +166,7 @@ function applyIncoming(message: ChatMessage, options?: { notify?: boolean }) {
     deviceOs: existing?.deviceOs || detail.value?.deviceOs,
     deviceBrowser: existing?.deviceBrowser || detail.value?.deviceBrowser,
     deviceType: existing?.deviceType || detail.value?.deviceType,
+    entryUrl: existing?.entryUrl || detail.value?.entryUrl || '',
     remark: existing?.remark || detail.value?.remark || '',
     reservedName: existing?.reservedName || detail.value?.reservedName || '',
     reservedPhone: existing?.reservedPhone || detail.value?.reservedPhone || '',
@@ -510,7 +515,27 @@ function closeThread() {
   mobileThread.value = false
 }
 
-useChatSocket({
+let socketSend: (event: string, data?: Record<string, unknown>) => boolean = () => false
+
+const voiceCall = useVoiceCall({
+  sendEvent: (event, data) => socketSend(event, data),
+  conversationId: () => activeId.value,
+  fetchIceServers: async () => {
+    const cfg = await csApi.fetchWebRtcConfig(props.token)
+    return cfg.iceServers || []
+  },
+  onIncoming: () => playNotifySound(),
+})
+
+const callPeerName = computed(() => {
+  if (voiceCall.callConversationId.value && voiceCall.callConversationId.value !== activeId.value) {
+    const row = conversations.value.find((item) => item.id === voiceCall.callConversationId.value)
+    if (row) return row.remark.trim() || row.visitorPublicId || '访客'
+  }
+  return headerTitle.value || '访客'
+})
+
+const { sendEvent: socketSendEvent } = useChatSocket({
   token: () => props.token,
   conversationId: () => activeId.value,
   enabled: () => Boolean(props.token),
@@ -547,7 +572,11 @@ useChatSocket({
   onClosed: (payload) => {
     applyClosed(payload.conversationId, payload.closedAt || null)
   },
+  onCall: (event, data) => {
+    void voiceCall.onEvent(event, data)
+  },
 })
+socketSend = socketSendEvent
 
 watch(
   () => props.token,
@@ -659,6 +688,11 @@ const reserveTip = computed(() => {
           </div>
         </div>
         <div class="head-actions">
+          <VoiceCallButton
+            v-if="detail && !isClosed"
+            :disabled="voiceCall.phase.value !== 'idle'"
+            @click="voiceCall.invite()"
+          />
           <el-button v-if="detail && !isClosed" size="small" @click="closeConversation">关闭对话</el-button>
           <el-button v-if="detail && isClosed" size="small" type="primary" @click="reopenConversation">重新打开</el-button>
           <el-button class="info-btn" text :disabled="!detail" @click="detailsOpen = true">
@@ -744,6 +778,20 @@ const reserveTip = computed(() => {
         @save="saveRemark"
       />
     </el-drawer>
+
+    <VoiceCallOverlay
+      :visible="voiceCall.visible.value"
+      :phase="voiceCall.phase.value"
+      :outgoing="voiceCall.outgoing.value"
+      :status-text="voiceCall.statusText.value"
+      :duration-label="voiceCall.durationLabel.value"
+      :muted="voiceCall.muted.value"
+      :peer-name="callPeerName"
+      @accept="voiceCall.accept()"
+      @reject="voiceCall.reject()"
+      @hangup="voiceCall.hangup()"
+      @toggle-mute="voiceCall.toggleMute()"
+    />
   </div>
 </template>
 

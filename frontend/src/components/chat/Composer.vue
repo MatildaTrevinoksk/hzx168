@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ChatDotRound, Document, Picture, VideoCamera } from '@element-plus/icons-vue'
+import VoiceCallButton from '@/components/chat/VoiceCallButton.vue'
 import EmojiPicker from '@/components/chat/EmojiPicker.vue'
 import { fileLinkContent, fileNameFromUrl, isHttpUrl } from '@/utils/chat'
 import { imageFileFromClipboard } from '@/utils/clipboardImage'
@@ -13,15 +14,18 @@ const props = withDefaults(defineProps<{
   placeholder?: string
   allowFileLink?: boolean
   allowPasteImage?: boolean
+  showVoiceCall?: boolean
 }>(), {
   placeholder: '输入消息，Enter 发送，Shift+Enter 换行',
   allowFileLink: false,
   allowPasteImage: false,
+  showVoiceCall: false,
 })
 
 const emit = defineEmits<{
   send: [payload: { type: MessageType; content: string }]
   upload: [file: File, kind: 'image' | 'video' | 'file']
+  voiceCall: []
 }>()
 
 const text = ref('')
@@ -178,6 +182,9 @@ function onPaste(event: ClipboardEvent) {
           <el-icon><Document /></el-icon>
         </el-button>
       </span>
+      <span v-if="showVoiceCall" class="hit voice-hit">
+        <VoiceCallButton :disabled="disabled" @click="emit('voiceCall')" />
+      </span>
       <input
         ref="imageInput"
         type="file"
@@ -282,6 +289,11 @@ function onPaste(event: ClipboardEvent) {
 .tools .on {
   color: var(--hz-primary);
   background: var(--hz-mint);
+}
+
+.voice-hit :deep(.voice-call-btn) {
+  width: 36px;
+  height: 36px;
 }
 
 .link-dock {

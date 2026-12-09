@@ -9,7 +9,9 @@ import CsAvatar from '@/components/cs/CsAvatar.vue'
 import OfflineReserveCard from '@/components/cs/OfflineReserveCard.vue'
 import Composer from '@/components/chat/Composer.vue'
 import MessageBubble from '@/components/chat/MessageBubble.vue'
+import VoiceCallOverlay from '@/components/chat/VoiceCallOverlay.vue'
 import { useChatSocket } from '@/composables/useChatSocket'
+import { useVoiceCall } from '@/composables/useVoiceCall'
 import { isCustomChatHost, visitorTokenKey } from '@/config'
 import type { ReservedContact } from '@/api/cs'
 import type { ChannelProfile, ChatMessage, MessageType } from '@/types'
@@ -55,8 +57,18 @@ const serviceHoursText = computed(() =>
 )
 const isOnline = computed(() => !offline.value && profile.value?.online !== false)
 const splashEnabled = computed(() => profile.value?.splashEnabled !== false)
-const splashAvatar = computed(() => profile.value?.splashAvatar || '')
-const splashAvatarThumb = computed(() => profile.value?.splashAvatarThumb || '')
+const splashAvatar = computed(() =>
+  profile.value?.splashAvatar
+  || profile.value?.splashAvatarOriginal
+  || profile.value?.avatar
+  || profile.value?.avatarOriginal
+  || '',
+)
+const splashAvatarThumb = computed(() =>
+  profile.value?.splashAvatarThumb
+  || profile.value?.splashAvatar
+  || '',
+)
 const agentAvatar = computed(() => profile.value?.avatar || '')
 const agentAvatarThumb = computed(() => profile.value?.avatarThumb || '')
 const welcomeAvatar = computed(() => profile.value?.welcomeAvatar || agentAvatar.value)
@@ -65,14 +77,25 @@ const welcomeAvatarThumb = computed(() =>
     ? (profile.value.welcomeAvatarThumb || profile.value.welcomeAvatar)
     : agentAvatarThumb.value,
 )
-const splashBrand = computed(() => profile.value?.splashWatermark?.trim() || '在线客服')
+const splashBrand = computed(() => {
+  if (!profile.value) return ''
+  return profile.value.splashWatermark?.trim() || '在线客服'
+})
 // 默认就显示开屏，避免先闪一下对话页再弹开屏
 const splashVisible = ref(true)
 const splashReady = ref(false)
+// 资料没回来前不挂开屏，避免先出现一层默认「在线客服」页
+const waitingProfile = computed(() => !profile.value && !missing.value)
 
 function onSplashDone() {
   splashVisible.value = false
 }
+
+const splashCovering = computed(() => {
+  if (waitingProfile.value) return true
+  return splashVisible.value && splashEnabled.value
+})
+const showTopbar = computed(() => !splashCovering.value && !loading.value && !missing.value)
 
 const welcomeText = computed(
   () => `服务时间 ${serviceHoursText.value}，我们会尽快回复。`,
@@ -177,19 +200,24 @@ async function markVisibleRead() {
   }
 }
 
+function friendlyMissingMessage(message: string) {
+  const text = message.trim()
+  if (text.includes('失效')) return '该对话链接已失效'
+  if (text.includes('客服不存在') || text.includes('已停用')) {
+    return '该客服不存在或已停用，请确认对话链接后重试。'
+  }
+  if (text.includes('请确认对话链接')) return '请确认对话链接后重试。'
+  if (!text || text === '请求失败' || /[A-Za-z]/.test(text)) return '网络异常，请稍后重试'
+  return text
+}
+
 function markMissing(error: unknown) {
   const message = error instanceof Error ? error.message : '该客服不存在或已停用，请确认对话链接后重试。'
   missing.value = true
   offline.value = false
   splashVisible.value = false
   splashReady.value = false
-  if (message.includes('失效')) {
-    missingMessage.value = '该对话链接已失效'
-  } else if (message.includes('客服不存在') || message.includes('已停用')) {
-    missingMessage.value = '该客服不存在或已停用，请确认对话链接后重试。'
-  } else {
-    missingMessage.value = message
-  }
+  missingMessage.value = friendlyMissingMessage(message)
 }
 
 async function loadReserve() {
@@ -198,8 +226,13 @@ async function loadReserve() {
 
 function markOffline() {
   offline.value = true
-  splashVisible.value = false
-  splashReady.value = false
+  // 不在服务时间也先播完整水印开屏，结束再进预留页
+  if (!splashEnabled.value) {
+    splashVisible.value = false
+    splashReady.value = false
+  } else if (splashVisible.value) {
+    splashReady.value = true
+  }
   void loadReserve()
 }
 
@@ -289,7 +322,7 @@ async function bootstrap() {
     else markMissing(error)
   } finally {
     loading.value = false
-    if (splashVisible.value && !missing.value && !offline.value) splashReady.value = true
+    if (splashVisible.value && !missing.value) splashReady.value = true
   }
 }
 
@@ -356,7 +389,19 @@ async function uploadAndSend(file: File) {
   }
 }
 
-useChatSocket({
+let socketSend: (event: string, data?: Record<string, unknown>) => boolean = () => false
+
+const voiceCall = useVoiceCall({
+  sendEvent: (event, data) => socketSend(event, data),
+  conversationId,
+  fetchIceServers: async () => {
+    const cfg = await csApi.fetchWebRtcConfig(token.value)
+    return cfg.iceServers || []
+  },
+  onIncoming: () => playNotifySound(),
+})
+
+const { sendEvent: socketSendEvent } = useChatSocket({
   token,
   conversationId,
   enabled: computed(() => Boolean(token.value && conversationId.value && !missing.value)),
@@ -375,7 +420,11 @@ useChatSocket({
     if (payload.conversationId !== conversationId.value) return
     closedAt.value = payload.closedAt || null
   },
+  onCall: (event, data) => {
+    void voiceCall.onEvent(event, data)
+  },
 })
+socketSend = socketSendEvent
 
 watch(
   () => [slug.value, hostMode.value, expiredPath.value] as const,
@@ -387,6 +436,14 @@ watch(
 watch(talkingWith, () => {
   if (profile.value) applyPageTitle()
 })
+
+watch(
+  () => !splashCovering.value && !loading.value && !missing.value && !offline.value,
+  (ready) => {
+    if (ready) void scrollToBottom()
+  },
+  { flush: 'post' },
+)
 
 let syncTimer: number | null = null
 let syncing = false
@@ -431,18 +488,20 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="page" :class="{ missing: missing && !loading }">
-    <SplashScreen
-      v-if="splashVisible && splashEnabled"
-      :ready="splashReady"
-      :enabled="splashEnabled"
-      :title="splashBrand"
-      :watermark="splashBrand"
-      :avatar="splashAvatar"
-      :thumb="splashAvatarThumb"
-      @done="onSplashDone"
-    />
-    <header class="topbar">
+  <div v-if="waitingProfile" class="splash-hold" aria-hidden="true"></div>
+  <SplashScreen
+    v-else-if="splashCovering"
+    :ready="splashReady"
+    :enabled="splashEnabled"
+    :title="splashBrand"
+    :watermark="splashBrand"
+    :avatar="splashAvatar"
+    :thumb="splashAvatarThumb"
+    :fallback-avatar="agentAvatar || profile?.avatarOriginal || ''"
+    @done="onSplashDone"
+  />
+  <div v-else class="page" :class="{ missing: missing && !loading, 'no-topbar': !showTopbar }">
+    <header v-if="showTopbar" class="topbar">
       <div v-if="!missing && (profile || loading)" class="agent">
         <CsAvatar :size="32" :src="agentAvatar" :thumb="agentAvatarThumb" :name="agentName" />
         <div class="agent-meta">
@@ -453,11 +512,7 @@ onUnmounted(() => {
     </header>
 
     <main class="stage">
-      <section v-if="loading" class="window" v-loading="true">
-        <div class="loading-label">正在进入会话…</div>
-      </section>
-
-      <section v-else-if="missing" class="empty-card">
+      <section v-if="missing" class="empty-card error-card">
         <div class="brand-icon" aria-hidden="true">
           <CsAvatar :size="44" :src="agentAvatar" :thumb="agentAvatarThumb" :name="agentName" />
         </div>
@@ -470,6 +525,10 @@ onUnmounted(() => {
         <h1>当前不在服务时间</h1>
         <p>{{ agentName }} 的服务时间是 {{ serviceHoursText }}。</p>
         <OfflineReserveCard :reserved="reserved" :saving="reserveSaving" @submit="submitReserve" />
+      </section>
+
+      <section v-else-if="loading" class="window loading-view" v-loading="true">
+        <div class="loading-label">正在进入会话…</div>
       </section>
 
       <section v-else class="window">
@@ -527,18 +586,44 @@ onUnmounted(() => {
             v-else
             :sending="sending"
             :disabled="isClosed"
+            show-voice-call
             placeholder="请输入您要咨询的内容"
             @send="send"
             @upload="uploadAndSend"
+            @voice-call="voiceCall.invite()"
           />
           <p class="footnote">服务时间 {{ serviceHoursText }}</p>
         </div>
       </section>
     </main>
+
   </div>
+
+  <VoiceCallOverlay
+    :visible="voiceCall.visible.value"
+    :phase="voiceCall.phase.value"
+    :outgoing="voiceCall.outgoing.value"
+    :status-text="voiceCall.statusText.value"
+    :duration-label="voiceCall.durationLabel.value"
+    :muted="voiceCall.muted.value"
+    :peer-name="agentName"
+    :peer-avatar="agentAvatar"
+    :peer-avatar-thumb="agentAvatarThumb"
+    @accept="voiceCall.accept()"
+    @reject="voiceCall.reject()"
+    @hangup="voiceCall.hangup()"
+    @toggle-mute="voiceCall.toggleMute()"
+  />
 </template>
 
 <style scoped>
+.splash-hold {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  background: linear-gradient(180deg, #fff 0%, #f7fbfa 55%, #f4f8f7 100%);
+}
+
 .page {
   min-height: 100vh;
   height: 100vh;
@@ -1017,5 +1102,21 @@ onUnmounted(() => {
   .footnote {
     padding-bottom: 10px;
   }
+}
+
+.page.no-topbar {
+  background: #fff;
+}
+
+.page.no-topbar .stage,
+.page.no-topbar .error-card,
+.page.no-topbar .loading-view {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  border-radius: 0;
+  box-shadow: none;
 }
 </style>
