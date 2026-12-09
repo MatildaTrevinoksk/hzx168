@@ -53,6 +53,14 @@ export interface SiteItem {
   nginx_conf: string
   ssl_status: string
   status: string
+  status_label?: string
+  wechat_blocked?: boolean
+  wechat_continue?: boolean
+  wechat_intercepted?: boolean
+  wechat_kind?: 'stop' | 'continue' | null
+  wechat_tag?: string | null
+  wechat_check_copy?: string
+  blocked_reason?: string
   error: string
   created_at: string
   updated_at: string
@@ -116,6 +124,38 @@ export async function batchDeleteSites(ids: number[]): Promise<{ deleted: number
 
 export async function fetchMySites(): Promise<{ items: SiteItem[] }> {
   const { data } = await http.get('/team/sites')
+  return unwrap(data)
+}
+
+export interface SiteWechatAlert {
+  id: number
+  domain: string
+  kind?: 'safe' | 'continue' | 'blocked' | 'stop' | string
+  wechat_tag?: string | null
+  wechat_check_copy?: string
+  status?: string
+  status_text?: string
+  statusText?: string
+  description?: string
+  blocked_reason?: string
+  deletable?: boolean
+}
+
+export async function checkMySitesWechat(): Promise<{
+  checked: number
+  blocked: number
+  stop?: number
+  continue?: number
+  safe: number
+  unknown?: number
+  abandoned: number
+  alreadyBlocked?: number
+  errors?: number
+  message?: string
+  items?: SiteItem[]
+  alerts?: SiteWechatAlert[]
+}> {
+  const { data } = await http.post('/team/sites/check-wechat', {}, { timeout: 15 * 60 * 1000 })
   return unwrap(data)
 }
 

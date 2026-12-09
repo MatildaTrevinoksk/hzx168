@@ -94,18 +94,21 @@ const router = createRouter({
         },
         {
           path: 'market',
-          name: 'team-market',
-          component: () => import('@/views/team/DomainMarket.vue'),
+          redirect: '/home/my-sites',
         },
         {
           path: 'wallet',
-          name: 'team-wallet',
-          component: () => import('@/views/team/Wallet.vue'),
+          redirect: '/home/my-sites',
         },
         {
           path: 'my-sites',
           name: 'team-my-sites',
           component: () => import('@/views/team/MySites.vue'),
+        },
+        {
+          path: 'wechat-check',
+          name: 'team-wechat-check',
+          component: () => import('@/views/team/WechatCheck.vue'),
         },
         {
           path: 'settings',
@@ -144,9 +147,7 @@ const router = createRouter({
         },
         {
           path: 'domain-shop',
-          name: 'admin-domain-shop',
-          component: () => import('@/views/admin/DomainShop.vue'),
-          meta: { requiresAdmin: true },
+          redirect: `${ADMIN_PATH}/users`,
         },
       ],
     },

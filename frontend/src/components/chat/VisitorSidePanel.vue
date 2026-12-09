@@ -5,6 +5,7 @@ import { usePresenceStore } from '@/stores/presence'
 import type { ConversationDetail, IpBlacklistItem, StaffChatApi } from '@/types'
 import { formatDateTime, reservedParts } from '@/utils/chat'
 import { deviceSubline, deviceTitle } from '@/utils/device'
+import { displayEntryUrl } from '@/utils/entry'
 
 const props = defineProps<{
   conversation: ConversationDetail | null
@@ -45,6 +46,35 @@ const region = computed(() => {
 
 const deviceName = computed(() => (props.conversation ? deviceTitle(props.conversation) : ''))
 const deviceLine = computed(() => (props.conversation ? deviceSubline(props.conversation) : ''))
+const entryUrl = computed(() => displayEntryUrl(props.conversation?.entryUrl))
+
+function copyEntryUrl() {
+  const url = entryUrl.value
+  if (!url) return
+  const done = () => ElMessage.success('已复制来源链接')
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(url).then(done).catch(() => fallbackCopy(url, done))
+  } else {
+    fallbackCopy(url, done)
+  }
+}
+
+function fallbackCopy(text: string, done: () => void) {
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.style.position = 'fixed'
+  ta.style.opacity = '0'
+  document.body.appendChild(ta)
+  ta.select()
+  try {
+    document.execCommand('copy')
+    done()
+  } catch {
+    ElMessage.error('复制失败，请手动复制')
+  }
+  document.body.removeChild(ta)
+}
+
 
 const reserved = computed(() => {
   const item = props.conversation
@@ -141,6 +171,14 @@ function save() {
         <span class="label">设备</span>
         <strong class="value">{{ deviceName || '暂无' }}</strong>
         <span v-if="deviceName && deviceLine" class="device-sub">{{ deviceLine }}</span>
+      </div>
+      <div class="field">
+        <span class="label">来源链接</span>
+        <div v-if="entryUrl" class="ip-row">
+          <span class="value">{{ entryUrl }}</span>
+          <el-button link size="small" @click="copyEntryUrl">复制</el-button>
+        </div>
+        <span v-else class="value">暂无</span>
       </div>
       <div class="field">
         <span class="label">IP 地址</span>
