@@ -14,6 +14,7 @@ const qwen = require('./lib/qwen');
 const { migrate } = require('./db/migrate');
 const { initGeo } = require('./lib/geo');
 const { attachWs } = require('./ws');
+const wechatBlock = require('./lib/wechat-block');
 
 const app = express();
 app.disable('x-powered-by');
@@ -33,15 +34,17 @@ app.use('/api/cs', csRoutes);
 app.use('/api/deploy', deployPublicRoutes);
 const portalPublicRoutes = require('./routes/portal-public');
 app.use('/api/portal', portalPublicRoutes);
-const domainShop = require('./routes/domain-shop');
-app.use('/api/admin/domain-shop', domainShop.adminRouter);
-app.use('/api/team/domain-shop', domainShop.teamRouter);
-const wallet = require('./routes/wallet');
-app.use('/api/team/wallet', wallet.teamRouter);
-app.use('/api/admin/wallet', wallet.adminRouter);
+// 已下线：域名商城、我的钱包、余额充值（接口不再挂载，历史数据与站点保留）
+// const domainShop = require('./routes/domain-shop');
+// app.use('/api/admin/domain-shop', domainShop.adminRouter);
+// app.use('/api/team/domain-shop', domainShop.teamRouter);
+// const wallet = require('./routes/wallet');
+// app.use('/api/team/wallet', wallet.teamRouter);
+// app.use('/api/admin/wallet', wallet.adminRouter);
 const sites = require('./routes/sites');
 app.use('/api/team/sites', sites.teamRouter);
 app.use('/api/admin/sites', sites.adminRouter);
+app.use('/api/team/wechat-check', require('./routes/wechat-check'));
 
 app.use((req, res) => {
   res.status(404).json({ code: 404, message: '接口不存在' });
@@ -58,6 +61,7 @@ async function start() {
   await migrate();
   await initGeo();
   deployLib.startSessionSync();
+  wechatBlock.startWechatBlockCheck();
   qwen.warmup();
   const server = http.createServer(app);
   attachWs(server);

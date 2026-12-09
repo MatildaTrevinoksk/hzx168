@@ -29,6 +29,18 @@ npm start
 
 - 仓库不包含 `.env`、数据库密码、管理员密码和上传文件。
 - `data/*.xdb` 体积较大，不纳入版本库，需自行放置。
+- WebRTC TURN 只从环境变量读取。`.env.example` 里的 `WEBRTC_TURN_URL`、`WEBRTC_TURN_USERNAME`、`WEBRTC_TURN_PASSWORD` 是占位注释，不要提交真实账号。
+
+### 客服通话
+
+- `GET /api/cs/webrtc-config` 返回 ICE 服务器。配置了 `WEBRTC_TURN_URL` 时会附带 TURN。
+- WebSocket 通话信令在 `src/ws.js`。`call.ringing` 只发给仍然打开的连接；对端没有真正收到时立即结束，而不是空响 60 秒。
+
+### 站点与微信拦截
+
+- 会话首次进入时记录自有站点链接（`conversations.entry_url`）。工作台只展示自己的域名。
+- 进程启动后定时检测站点是否被微信拦截。团队端可调用 `POST /api/team/sites/check-wechat` 和 `POST /api/team/wechat-check`。
+- 域名商城（`/api/admin/domain-shop`、`/api/team/domain-shop`）和钱包（`/api/admin/wallet`、`/api/team/wallet`）路由不再挂载。历史表和站点数据仍保留。
 
 ### 部署接口
 

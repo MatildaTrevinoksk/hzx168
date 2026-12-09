@@ -353,6 +353,46 @@ async function migrate() {
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_portal_entries_team ON portal_entries (team_id, created_at DESC)`);
   // 入口自定义跳转链接（填了就 302 过去，不填走客服页）
   await pool.query(`ALTER TABLE portal_entries ADD COLUMN IF NOT EXISTS jump_url TEXT NOT NULL DEFAULT ''`);
+  // ---- 我的站点 + 微信根域名拦截废弃 ----
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS user_sites (
+      id            SERIAL PRIMARY KEY,
+      user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      domain        VARCHAR(255) NOT NULL,
+      product_id    INTEGER,
+      order_id      INTEGER,
+      mode          VARCHAR(32) NOT NULL DEFAULT 'standalone',
+      embed_url     TEXT NOT NULL DEFAULT '',
+      chat_slug     VARCHAR(32) NOT NULL DEFAULT '',
+      site_dir      TEXT NOT NULL DEFAULT '',
+      nginx_conf    TEXT NOT NULL DEFAULT '',
+      ssl_status    VARCHAR(20) NOT NULL DEFAULT 'none',
+      status        VARCHAR(32) NOT NULL DEFAULT 'pending',
+      error         TEXT NOT NULL DEFAULT '',
+      created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_user_sites_domain ON user_sites (domain)
+  `);
+  await pool.query(`
+    ALTER TABLE user_sites ADD COLUMN IF NOT EXISTS wechat_checked_at TIMESTAMPTZ
+  `);
+  await pool.query(`
+    ALTER TABLE user_sites ADD COLUMN IF NOT EXISTS wechat_check_detail TEXT NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    ALTER TABLE user_sites ADD COLUMN IF NOT EXISTS wechat_check_state VARCHAR(20) NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    ALTER TABLE user_sites ADD COLUMN IF NOT EXISTS wechat_check_copy TEXT NOT NULL DEFAULT ''
+  `);
+  // status 使用 VARCHAR，新增取值 wechat_blocked（已拦截已废弃站点），无需改 CHECK
+  // 会话首次进入链接（只写一次，旧会话为空）
+  await pool.query(`
+    ALTER TABLE conversations ADD COLUMN IF NOT EXISTS entry_url TEXT NOT NULL DEFAULT ''
+  `);
 }
 
 module.exports = { migrate, slug };

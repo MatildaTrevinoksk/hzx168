@@ -24,6 +24,12 @@ const NGINX_CONF_DIR = '/etc/nginx/conf.d';
 const ACME_WEBROOT = '/var/www/acme';
 const MAIN_HOST = 'hzx168.cc';
 
+/** 微信拦截后废弃：与 offline / failed 分开 */
+const STATUS_WECHAT_BLOCKED = 'wechat_blocked';
+const STATUS_WECHAT_CONTINUE = 'wechat_continue';
+const ERROR_WECHAT_BLOCKED = '微信已停止访问';
+const ERROR_WECHAT_CONTINUE = '微信提示继续访问';
+
 async function getSetting(key, fallback = '') {
   const r = await pool.query('SELECT value FROM app_settings WHERE key = $1', [key]);
   return r.rows[0] ? r.rows[0].value : fallback;
@@ -198,6 +204,53 @@ async function nginxReload() {
   await run('systemctl', ['reload', 'nginx'], { timeout: 30000 });
 }
 
+function normalizeHost(domain) {
+  return String(domain || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/\.$/, '');
+}
+
+function isMainHost(domain) {
+  const host = normalizeHost(domain);
+  return host === MAIN_HOST || host === 'www.' + MAIN_HOST;
+}
+
+function isWechatAbandoned(site) {
+  const s = site && site.status;
+  return s === STATUS_WECHAT_BLOCKED || s === STATUS_WECHAT_CONTINUE;
+}
+
+function assertNotWechatBlocked(site, action = '操作') {
+  if (!isWechatAbandoned(site)) return;
+  const why = site.status === STATUS_WECHAT_CONTINUE ? ERROR_WECHAT_CONTINUE : ERROR_WECHAT_BLOCKED;
+  throw new Error(`${why}，已废弃，不能${action}`);
+}
+
+/** 拆除 Nginx / 目录 / 证书，不改 DB 状态 */
+async function teardownAssets(site) {
+  const domain = site.domain;
+  const confPath = path.join(NGINX_CONF_DIR, `site-${domain}.conf`);
+  const siteDir = path.join(SITE_ROOT, domain);
+
+  try {
+    if (fs.existsSync(confPath)) fs.unlinkSync(confPath);
+  } catch (_) {}
+  try {
+    if (fs.existsSync(siteDir)) fs.rmSync(siteDir, { recursive: true, force: true });
+  } catch (_) {}
+  try {
+    await run('certbot', ['delete', '--cert-name', domain, '--non-interactive'], { timeout: 60000 });
+  } catch (_) {}
+
+  try {
+    await nginxTest();
+    await nginxReload();
+  } catch (_) {}
+}
+
 /**
  * 创建站点（异步执行，先标记 creating）
  * @param {object} opts { siteId }
@@ -206,6 +259,7 @@ async function provision(siteId) {
   const r = await pool.query('SELECT * FROM user_sites WHERE id = $1', [siteId]);
   const site = r.rows[0];
   if (!site) throw new Error('站点不存在');
+  assertNotWechatBlocked(site, '建站或重建');
 
   const domain = site.domain;
   const siteDir = path.join(SITE_ROOT, domain);
@@ -291,36 +345,76 @@ async function destroy(siteId) {
   const r = await pool.query('SELECT * FROM user_sites WHERE id = $1', [siteId]);
   const site = r.rows[0];
   if (!site) throw new Error('站点不存在');
+  if (isMainHost(site.domain)) {
+    throw new Error('主站 hzx168.cc 不能删除');
+  }
 
-  const domain = site.domain;
-  const confPath = path.join(NGINX_CONF_DIR, `site-${domain}.conf`);
-  const siteDir = path.join(SITE_ROOT, domain);
-
-  try {
-    if (fs.existsSync(confPath)) fs.unlinkSync(confPath);
-  } catch (_) {}
-  try {
-    if (fs.existsSync(siteDir)) fs.rmSync(siteDir, { recursive: true, force: true });
-  } catch (_) {}
-  try {
-    await run('certbot', ['delete', '--cert-name', domain, '--non-interactive'], { timeout: 60000 });
-  } catch (_) {}
-
-  try {
-    await nginxTest();
-    await nginxReload();
-  } catch (_) {}
+  await teardownAssets(site);
 
   // 只停用，不删记录：域名保留在「我的站点」，之后可以重新建站
-  await pool.query(
-    "UPDATE user_sites SET status = 'offline', ssl_status = 'none', site_dir = '', nginx_conf = '', updated_at = now() WHERE id = $1",
-    [siteId]
-  );
+  // 若已是微信拦截/继续访问废弃，保持该状态，不回退成 offline
+  if (isWechatAbandoned(site)) {
+    const err = site.status === STATUS_WECHAT_CONTINUE ? ERROR_WECHAT_CONTINUE : ERROR_WECHAT_BLOCKED;
+    await pool.query(
+      `UPDATE user_sites
+          SET ssl_status = 'none', site_dir = '', nginx_conf = '',
+              error = $1, updated_at = now()
+        WHERE id = $2`,
+      [err, siteId]
+    );
+  } else {
+    await pool.query(
+      "UPDATE user_sites SET status = 'offline', ssl_status = 'none', site_dir = '', nginx_conf = '', updated_at = now() WHERE id = $1",
+      [siteId]
+    );
+  }
   return { ok: true };
+}
+
+/**
+ * 微信「停止访问」或「继续访问」后自动废弃：拆资产 + 对应状态和错误文案。
+ * 列表行保留，不能再打开/建站/重建。
+ * kind: 'stop' | 'continue'
+ */
+async function abandonForWechatBlock(siteId, { detail = '', kind = 'stop' } = {}) {
+  const r = await pool.query('SELECT * FROM user_sites WHERE id = $1', [siteId]);
+  const site = r.rows[0];
+  if (!site) throw new Error('站点不存在');
+
+  await teardownAssets(site);
+
+  const isContinue = kind === 'continue';
+  const status = isContinue ? STATUS_WECHAT_CONTINUE : STATUS_WECHAT_BLOCKED;
+  const error = isContinue ? ERROR_WECHAT_CONTINUE : ERROR_WECHAT_BLOCKED;
+
+  const upd = await pool.query(
+    `UPDATE user_sites
+        SET status = $1,
+            error = $2,
+            ssl_status = 'none',
+            site_dir = '',
+            nginx_conf = '',
+            wechat_checked_at = now(),
+            wechat_check_detail = $3,
+            updated_at = now()
+      WHERE id = $4
+      RETURNING *`,
+    [
+      status,
+      error,
+      String(detail || '').slice(0, 500),
+      siteId,
+    ]
+  );
+  return upd.rows[0];
 }
 
 /** 绑定/重新绑定客服（只改记录，不建站） */
 async function bindAgent(siteId, userId, agentId) {
+  const cur = await pool.query('SELECT * FROM user_sites WHERE id = $1 AND user_id = $2', [siteId, userId]);
+  if (!cur.rows[0]) throw new Error('站点不存在');
+  assertNotWechatBlocked(cur.rows[0], '绑定客服');
+
   const ag = await pool.query(
     "SELECT chat_slug, name FROM agents WHERE id = $1 AND team_id = $2 AND status = 'enabled'",
     [Number(agentId), userId]
@@ -347,6 +441,7 @@ async function build(siteId, userId) {
   const r = await pool.query('SELECT * FROM user_sites WHERE id = $1 AND user_id = $2', [siteId, userId]);
   const site = r.rows[0];
   if (!site) throw new Error('站点不存在');
+  assertNotWechatBlocked(site, '建站或重建');
   if (!site.chat_slug) throw new Error('请先绑定客服');
   if (site.status === 'offline') {
     await pool.query("UPDATE user_sites SET status = 'ready', error = '', updated_at = now() WHERE id = $1", [siteId]);
@@ -363,6 +458,11 @@ async function batchDestroy(siteIds, userId) {
   for (const id of ids) {
     const r = await pool.query('SELECT * FROM user_sites WHERE id = $1 AND user_id = $2', [id, userId]);
     if (!r.rows[0]) { out.skipped += 1; continue; }
+    if (isMainHost(r.rows[0].domain)) {
+      out.skipped += 1;
+      out.details.push({ id, domain: r.rows[0].domain, reason: '主站 hzx168.cc 不能删除' });
+      continue;
+    }
     try {
       await destroy(id);
       out.deleted += 1;
@@ -380,7 +480,7 @@ async function listByUser(userId) {
        FROM user_sites s
        LEFT JOIN agents a ON a.chat_slug = s.chat_slug AND a.team_id = s.user_id
       WHERE s.user_id = $1 AND s.status <> $2
-      ORDER BY (s.status = 'offline'), s.id DESC`,
+      ORDER BY (s.status = 'offline'), (s.status IN ('wechat_blocked', 'wechat_continue')), s.id DESC`,
     [userId, 'deleted']
   );
   return r.rows;
@@ -397,6 +497,13 @@ async function listAll() {
 }
 
 module.exports = {
+  STATUS_WECHAT_BLOCKED,
+  STATUS_WECHAT_CONTINUE,
+  ERROR_WECHAT_BLOCKED,
+  ERROR_WECHAT_CONTINUE,
+  isWechatAbandoned,
+  isMainHost,
+  MAIN_HOST,
   bindAgent,
   build,
   batchDestroy,
@@ -409,6 +516,8 @@ module.exports = {
   issueCert,
   provision,
   destroy,
+  abandonForWechatBlock,
+  assertNotWechatBlocked,
   listByUser,
   listAll,
   getSetting,

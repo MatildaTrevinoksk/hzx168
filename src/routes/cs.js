@@ -8,6 +8,7 @@ const {
   publicChannelView,
   touchVisitorDevice,
   getOrCreateConversation,
+  rememberEntryUrl,
   sendWelcomeMessages,
   sendWelcomeIfNeeded,
   listMessages,
@@ -99,6 +100,29 @@ router.use((req, res, next) => {
 });
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 200 * 1024 * 1024 } });
 
+router.get('/webrtc-config', (req, res) => {
+  const turnUrl = String(process.env.WEBRTC_TURN_URL || '').trim();
+  const turnUser = String(process.env.WEBRTC_TURN_USERNAME || '').trim();
+  const turnPass = String(process.env.WEBRTC_TURN_PASSWORD || '').trim();
+  const iceServers = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun.qq.com:3478' },
+  ];
+  if (turnUrl) {
+    const urls = [turnUrl];
+    if (!/[?&]transport=/.test(turnUrl)) {
+      urls.push(turnUrl + (turnUrl.includes('?') ? '&' : '?') + 'transport=udp');
+    }
+    for (const u of urls) {
+      const turn = { urls: u };
+      if (turnUser) turn.username = turnUser;
+      if (turnPass) turn.credential = turnPass;
+      iceServers.push(turn);
+    }
+  }
+  res.json({ code: 0, data: { iceServers } });
+});
+
 router.get('/by-host', async (req, res) => {
   const channel = await getChannelByHost(req);
   if (!channel) {
@@ -158,12 +182,13 @@ router.post('/:slug/reserve', async (req, res) => {
   visitor = await touchVisitorGeo(visitor, req);
   visitor = await touchVisitorDevice(visitor, req);
 
-  const { conversation } = await getOrCreateConversation({
+  let { conversation } = await getOrCreateConversation({
     ownerType: channel.ownerType,
     ownerId: channel.owner.id,
     teamId: channel.teamId,
     visitorId: visitor.id,
   });
+  conversation = await rememberEntryUrl(conversation, req);
   const row = await saveVisitorReserve({
     visitorId: visitor.id,
     teamId: channel.teamId,
@@ -200,12 +225,13 @@ router.post('/:slug/session', async (req, res) => {
   visitor = await touchVisitorGeo(visitor, req);
   visitor = await touchVisitorDevice(visitor, req);
 
-  const { conversation } = await getOrCreateConversation({
+  let { conversation } = await getOrCreateConversation({
     ownerType: channel.ownerType,
     ownerId: channel.owner.id,
     teamId: channel.teamId,
     visitorId: visitor.id,
   });
+  conversation = await rememberEntryUrl(conversation, req);
   const welcomeRows = await sendWelcomeIfNeeded(conversation, channel.owner);
   for (const row of welcomeRows) {
     broadcast(conversation, { event: 'message', data: serializeMessage(row) });
