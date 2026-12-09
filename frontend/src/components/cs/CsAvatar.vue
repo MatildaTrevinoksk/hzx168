@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { initialOf, resolveMediaUrl } from '@/utils/chat'
 
 const props = withDefaults(
@@ -25,10 +25,23 @@ const boxStyle = computed(() => ({
   fontSize: `${Math.max(12, Math.round(props.size * 0.38))}px`,
 }))
 
-watch(displaySrc, () => {
+const imgEl = ref<HTMLImageElement | null>(null)
+
+function syncLoaded() {
+  const img = imgEl.value
+  if (img && img.complete && img.naturalWidth > 0) {
+    loaded.value = true
+    failed.value = false
+  }
+}
+
+watch(displaySrc, async () => {
   loaded.value = false
   failed.value = false
+  await nextTick()
+  syncLoaded()
 })
+onMounted(syncLoaded)
 </script>
 
 <template>
@@ -39,7 +52,7 @@ watch(displaySrc, () => {
     aria-hidden="true"
   >
     <span class="mark">{{ mark }}</span>
-    <img v-if="displaySrc && !failed" :src="displaySrc" alt="" @load="loaded = true" @error="failed = true" />
+    <img v-if="displaySrc && !failed" ref="imgEl" :key="displaySrc" :src="displaySrc" alt="" @load="loaded = true" @error="failed = true" />
   </span>
 </template>
 

@@ -143,7 +143,6 @@ export function useVoiceCall(options: {
   }
 
   const iceOut = { generated: 0, sent: 0, queued: 0, failed: 0 }
-  let iceServerErrors: Array<{ server: string; errorCode: number; errorText: string }> = []
   let iceIn = 0
 
   function vlog(message: string, extra?: Record<string, unknown>) {
@@ -167,61 +166,16 @@ export function useVoiceCall(options: {
       connectingWatchdog = null
       if (phase.value !== 'connecting') return
       connectingWarned = true
-      const conn = pc
-      void (conn ? localCandidateSummary(conn) : Promise.resolve(undefined)).then((statsLocal) => {
-        if (pc !== conn) return
-        vlog('still connecting after 20s', {
-          iceOut,
-          iceIn,
-          statsLocalCandidates: statsLocal?.total,
-          statsLocalByType: statsLocal?.byType,
-          iceServerErrors,
-          connectionState: pc?.connectionState,
-          iceConnectionState: pc?.iceConnectionState,
-          gathering: pc?.iceGatheringState,
-          signaling: pc?.signalingState,
-        })
+      vlog('still connecting after 20s', {
+        iceOut,
+        iceIn,
+        connectionState: pc?.connectionState,
+        iceConnectionState: pc?.iceConnectionState,
+        gathering: pc?.iceGatheringState,
+        signaling: pc?.signalingState,
       })
       ElMessage.warning('接通时间较长，请检查网络；若一直无法接通请挂断后重试')
     }, 20000)
-  }
-
-
-  // 诊断用：只描述 ICE 服务器的协议/端口/传输方式，不输出主机（IP/域名）、用户名或凭据
-  function describeIceServers(list: RTCIceServer[]) {
-    const out: string[] = []
-    for (const server of list) {
-      const urls = Array.isArray(server.urls) ? server.urls : [server.urls]
-      for (const url of urls) {
-        const text = String(url || '')
-        const scheme = (text.match(/^(stuns?|turns?):/i)?.[1] || 'unknown').toLowerCase()
-        const transport = text.match(/[?&]transport=(udp|tcp)/i)?.[1]?.toLowerCase()
-        const port = text.match(/^(?:stuns?|turns?):(?:\[[^\]]+\]|[^:?\s]+):(\d{1,5})/i)?.[1]
-        const cred = server.username || server.credential ? '+cred' : ''
-        out.push(`${scheme}${port ? ':' + port : ''}${transport ? '/' + transport : ''}${cred}`)
-      }
-    }
-    return out
-  }
-
-  // 诊断用：从 getStats 统计本端候选（按类型/协议），不输出地址。
-  // 注意：部分受限浏览器环境（如禁用非代理 UDP）里 getStats 能看到 tcp host 候选，但 SDP / onicecandidate 不带出
-  async function localCandidateSummary(conn: RTCPeerConnection) {
-    const byType: Record<string, number> = {}
-    let total = 0
-    try {
-      const stats = await conn.getStats()
-      stats.forEach((report) => {
-        const r = report as { type?: string; candidateType?: string; protocol?: string }
-        if (r.type !== 'local-candidate') return
-        total += 1
-        const key = `${r.candidateType || 'unknown'}/${r.protocol || 'unknown'}`
-        byType[key] = (byType[key] || 0) + 1
-      })
-    } catch {
-      return { total: -1, byType }
-    }
-    return { total, byType }
   }
 
   function sendIce(candidate: RTCIceCandidateInit) {
@@ -273,20 +227,14 @@ export function useVoiceCall(options: {
     const local = conn.localDescription
     const sdp = local?.sdp || fallback.sdp
     const inSdp = countSdpCandidates(sdp)
-    const statsLocal = await localCandidateSummary(conn)
-    if (pc !== conn) return null
     vlog('local description ready', {
       type: local?.type || fallback.type,
       gathering: conn.iceGatheringState,
       candidatesInSdp: inSdp,
       trickleGenerated: iceOut.generated,
-      statsLocalCandidates: statsLocal.total,
-      statsLocalByType: statsLocal.byType,
-      iceServerErrors: iceServerErrors.length,
     })
     if (inSdp === 0 && iceOut.generated === 0) {
-      // 仅控制台提示：受限浏览器（如禁用非代理 UDP 的自动化环境）也会走到这里，不再弹窗打扰用户
-      vlog('no candidates in SDP or trickle; check statsLocalCandidates / iceServerErrors')
+      ElMessage.warning('网络候选收集失败')
     }
     return { type: local?.type || fallback.type, sdp }
   }
@@ -404,7 +352,6 @@ export function useVoiceCall(options: {
     iceOut.queued = 0
     iceOut.failed = 0
     iceIn = 0
-    iceServerErrors = []
     muted.value = false
   }
 
@@ -491,31 +438,14 @@ export function useVoiceCall(options: {
       iceServers: iceServers.length,
       turn: iceServers.filter((s) => String(s.urls).includes('turn')).length,
       withCredential: iceServers.filter((s) => Boolean(s.username && s.credential)).length,
-      servers: describeIceServers(iceServers),
     })
     pc = new RTCPeerConnection({ iceServers })
     const conn = pc
-    conn.onicecandidateerror = (event) => {
-      if (pc !== conn) return
-      const e = event as RTCPeerConnectionIceErrorEvent
-      const url = String(e.url || '')
-      iceServerErrors.push({
-        server: describeIceServers([{ urls: url }])[0] || 'unknown',
-        errorCode: e.errorCode,
-        // 错误文本里可能带服务器地址，去掉 IPv4/IPv6
-        errorText: String(e.errorText || '')
-          .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, '<ip>')
-          .replace(/(?<![\w:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])/gi, '<ip6>'),
-      })
-      vlog('icecandidateerror', iceServerErrors[iceServerErrors.length - 1])
-    }
     conn.onicecandidate = (event) => {
       if (pc !== conn) return
       const hasCandidate = Boolean(event.candidate && event.candidate.candidate)
       vlog('onicecandidate', {
         hasCandidate,
-        type: event.candidate?.type || undefined,
-        protocol: event.candidate?.protocol || undefined,
         hasCallId: Boolean(callId.value),
         gathering: conn.iceGatheringState,
       })

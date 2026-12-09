@@ -5,6 +5,7 @@ import { usePresenceStore } from '@/stores/presence'
 import type { Conversation } from '@/types'
 import { conversationPreview, formatDateTime, formatListTime, initialOf } from '@/utils/chat'
 import { deviceTitle } from '@/utils/device'
+import { entryHostLabel } from '@/utils/entry'
 
 const presence = usePresenceStore()
 
@@ -95,6 +96,11 @@ function metaOf(item: Conversation) {
   return [regionOf(item), deviceTitle(item)].filter(Boolean).join(' · ')
 }
 
+function sourceOf(item: Conversation) {
+  const host = entryHostLabel(item.entryUrl)
+  return host ? `来自 ${host}` : ''
+}
+
 function visitorOnline(item: Conversation) {
   return presence.isVisitorOnline(item.id, item.visitorOnline)
 }
@@ -144,6 +150,7 @@ function visitorOnline(item: Conversation) {
             <el-badge v-if="item.unreadCount > 0" :value="item.unreadCount" :max="99" />
           </div>
           <div v-if="metaOf(item)" class="region">{{ metaOf(item) }}</div>
+          <div v-if="sourceOf(item)" class="region">{{ sourceOf(item) }}</div>
           <div v-if="item.reservedAt" class="reserved">预留于 {{ formatDateTime(item.reservedAt) }}</div>
           <div v-if="showAgentMeta && item.ownerType === 'agent'" class="agent">
             客服 · {{ item.agentName || item.agentUsername || '二级客服' }}

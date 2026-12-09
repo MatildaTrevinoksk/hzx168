@@ -28,6 +28,8 @@ const route = useRoute()
 const drawer = ref(false)
 const collapsed = ref(localStorage.getItem(props.storageKey) === '1')
 
+// 只作初始展开，不要用会变的 key / computed 去重挂菜单，否则点一级菜单会整栏重绘、又卡又慢
+const defaultOpeneds = ['客服与域名', '域名服务', '托管与部署']
 const active = computed(() => route.path)
 const pageTitle = computed(() => {
   const all: { path: string; label: string }[] = []
@@ -43,6 +45,7 @@ const footTip = computed(() => {
   return name ? `${name}（${props.roleLabel}）` : props.roleLabel
 })
 function go(path: string) {
+  if (!path || !path.startsWith('/')) return
   drawer.value = false
   router.push(path)
 }
@@ -60,7 +63,7 @@ function toggleCollapse() {
         <div class="brand">
           <LogoMark compact />
         </div>
-        <el-menu :default-active="active" class="menu" :collapse="false" :unique-opened="false" @select="go">
+        <el-menu :default-active="active" :default-openeds="defaultOpeneds" class="menu" :collapse="false" :collapse-transition="false" :unique-opened="false" @select="go">
           <template v-for="item in menus" :key="item.path || item.label">
             <el-sub-menu v-if="item.children?.length" :index="item.label">
               <template #title>
@@ -158,7 +161,7 @@ function toggleCollapse() {
           <div class="brand">
             <LogoMark compact />
           </div>
-          <el-menu :default-active="active" class="menu" @select="go">
+          <el-menu :default-active="active" :default-openeds="defaultOpeneds" class="menu" :collapse-transition="false" @select="go">
             <template v-for="item in menus" :key="item.path || item.label">
               <el-sub-menu v-if="item.children?.length" :index="item.label">
                 <template #title>
@@ -310,14 +313,55 @@ function toggleCollapse() {
   --el-menu-active-color: #0b6e64;
 }
 
-/* 分组标题 */
+/* 一级菜单展开/收起不要走高度动画，避免卡顿 */
+.menu :deep(.collapse-transition),
+.menu :deep(.el-collapse-transition),
+.menu :deep(.horizontal-collapse-transition) {
+  transition: none !important;
+}
+.menu :deep(.el-menu--inline) {
+  transition: none !important;
+}
+
+/* 分组标题：与菜单项同一套可见样式，避免标题、图标看起来像缺失 */
 .menu :deep(.el-sub-menu__title) {
-  height: 46px;
-  line-height: 46px;
-  margin: 2px 8px;
-  border-radius: 10px;
-  padding-left: 12px !important;
-  padding-right: 10px !important;
+  height: 44px;
+  line-height: 44px;
+  color: rgba(255, 255, 255, 0.88);
+  border-radius: 22px;
+  margin: 0 0 6px;
+  padding: 0 12px !important;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow: hidden;
+}
+.menu :deep(.el-sub-menu__title:hover) {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+.menu :deep(.el-sub-menu.is-opened > .el-sub-menu__title) {
+  color: #fff;
+}
+.menu :deep(.el-sub-menu__title .menu-icon) {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.16);
+  flex: none;
+}
+.menu :deep(.el-sub-menu__icon-arrow) {
+  color: rgba(255, 255, 255, 0.8);
+}
+.side.collapsed :deep(.el-sub-menu__icon-arrow) {
+  display: none;
+}
+.side.collapsed :deep(.el-sub-menu__title) {
+  justify-content: center;
+  padding: 0 12px !important;
 }
 
 /* 子项：缩进 + 更小字号 + 左侧细线 */
