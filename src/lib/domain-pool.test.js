@@ -34,6 +34,43 @@ test('cloudflare token is encrypted at rest and the admin view returns the full 
   assert.equal(domainPool.presentAdminToken('').tokenConfigured, false);
 });
 
+test('hzx168.cc can be imported and DNS is only the third-level host', async () => {
+  assert.equal(logic.validApex('hzx168.cc'), 'hzx168.cc');
+  assert.equal(logic.validApex('HZX168.CC'), 'hzx168.cc');
+  assert.equal(logic.validApex('hzx188.cc'), '');
+  assert.equal(logic.validApex('www.hzx188.cc'), '');
+  assert.equal(logic.validApex('localhost'), '');
+
+  process.env.PUBLIC_ORIGIN = 'https://hzx168.cc';
+  const domainPool = require('./domain-pool');
+  assert.equal(domainPool.reservedApex('hzx168.cc'), false);
+  assert.equal(domainPool.reservedApex('www.hzx168.cc'), false);
+  assert.equal(domainPool.reservedApex('hzx188.cc'), true);
+
+  const names = [];
+  const admitted = await logic.admitDomain({
+    apex: 'hzx168.cc',
+    zoneId: 'zone',
+    ip: IP,
+    attempts: 1,
+    cf: {
+      async upsertAddressRecord({ name, content }) {
+        names.push({ name, content });
+        return { id: 'rec-hzx', created: true, changed: true, prev: null };
+      },
+      async applyCleanup() {
+        return { action: 'leave' };
+      },
+    },
+    checkHost: async () => ({ state: 'safe', copy: '' }),
+  });
+  assert.equal(admitted.usable, true);
+  assert.equal(names.length, 1);
+  assert.match(names[0].name, /^[a-z0-9]{3}\.[a-z0-9]{3}\.hzx168\.cc$/);
+  assert.notEqual(names[0].name, 'hzx168.cc');
+  assert.equal(names[0].content, IP);
+});
+
 test('zone list follows Cloudflare pages and does not echo the token', async () => {
   const seen = [];
   const fetchImpl = async (url, options) => {

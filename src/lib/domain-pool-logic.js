@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const LABEL_RE = /^[a-z0-9]{3}$/;
 const DEFAULT_VISITOR_IP = '191.124.5.95';
-const RESERVED_APEX = new Set(['hzx168.cc', 'hzx188.cc', 'localhost']);
+const RESERVED_APEX = new Set(['hzx188.cc', 'localhost']);
 
 function randomLabel(randomIndex) {
   const pick = typeof randomIndex === 'function' ? randomIndex : (n) => crypto.randomInt(n);
@@ -32,7 +32,8 @@ function validCheckHost(host, apex) {
 
 function validApex(domain) {
   const value = String(domain || '').trim().toLowerCase().replace(/\.$/, '');
-  if (!value || value.length > 253 || RESERVED_APEX.has(value)) return '';
+  const bare = value.replace(/^www\./, '');
+  if (!value || value.length > 253 || RESERVED_APEX.has(value) || RESERVED_APEX.has(bare)) return '';
   if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(value)) {
     return '';
   }

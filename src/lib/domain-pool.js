@@ -153,13 +153,8 @@ function cfFor(token) {
 }
 
 function reservedApex(apex) {
-  const origin = String(process.env.PUBLIC_ORIGIN || '').trim();
-  if (!origin) return false;
-  try {
-    return new URL(origin).hostname.replace(/^www\./, '').toLowerCase() === apex;
-  } catch (_) {
-    return false;
-  }
+  const host = String(apex || '').trim().toLowerCase().replace(/^www\./, '');
+  return host === 'hzx188.cc' || host === 'localhost';
 }
 
 function publicRow(row, binding) {
@@ -764,6 +759,7 @@ async function listUsableHosts() {
 }
 
 module.exports = {
+  reservedApex,
   validIpv4,
   tokenHint,
   presentAdminToken,
