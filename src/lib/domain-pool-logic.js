@@ -259,6 +259,15 @@ async function admitDomain({ apex, zoneId, ip, cf, checkHost, randomIndex }) {
  * No path and no extra suffix after the domain.
  * Example: https://hu1.h16.xxx.com
  */
+function validMiddle(value) {
+  return /^[a-z0-9]{3}$/.test(String(value || ''));
+}
+
+function protectedApex(apex) {
+  const host = String(apex || '').trim().toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
+  return host === 'hzx168.cc' || host === 'hzx188.cc' || host === 'localhost';
+}
+
 function buildSiteHost(apex, randomIndex, options) {
   const root = String(apex || '').trim().toLowerCase();
   if (options && options.level === 'root') {
@@ -270,14 +279,136 @@ function buildSiteHost(apex, randomIndex, options) {
       level: 'root',
     };
   }
-  const built = buildCheckHost(root, randomIndex);
+  const middle = options && options.middle ? String(options.middle).trim().toLowerCase() : randomLabel(randomIndex);
+  const probe = randomLabel(randomIndex);
+  const host = probe + '.' + middle + '.' + root;
   return {
-    probe: built.probe,
-    middle: built.middle,
-    host: built.host,
-    url: 'https://' + built.host,
+    probe,
+    middle,
+    host,
+    url: 'https://' + host,
     level: 'third',
   };
+}
+
+/**
+ * The second label is chosen when the apex is stored. The certificate is
+ * *.that-label.apex, which already covers every later random first label.
+ * A *.apex certificate does not cover two labels, so it is not used.
+ */
+function chooseCertMiddle({ certMiddle, siteMiddles, admissionMiddle } = {}) {
+  if (validMiddle(certMiddle)) return String(certMiddle).toLowerCase();
+  const counts = new Map();
+  for (const middle of siteMiddles || []) {
+    const value = String(middle || '').toLowerCase();
+    if (!validMiddle(value)) continue;
+    counts.set(value, (counts.get(value) || 0) + 1);
+  }
+  let best = '';
+  let seen = 0;
+  for (const [middle, count] of counts) {
+    if (count > seen) {
+      best = middle;
+      seen = count;
+    }
+  }
+  if (best) return best;
+  if (validMiddle(admissionMiddle)) return String(admissionMiddle).toLowerCase();
+  return '';
+}
+
+function certificateNames(apex, middle) {
+  const root = String(apex || '').trim().toLowerCase();
+  const label = String(middle || '').trim().toLowerCase();
+  if (!root || !validMiddle(label) || protectedApex(root)) return [];
+  return ['*.' + label + '.' + root, root];
+}
+
+function dnsChallengeName(identifier) {
+  const value = String(identifier || '').trim().toLowerCase().replace(/^\*\./, '');
+  if (!value) return '';
+  return '_acme-challenge.' + value;
+}
+
+function probeHost(apex, middle) {
+  const names = certificateNames(apex, middle);
+  if (!names.length) return '';
+  return 'chk.' + String(middle).trim().toLowerCase() + '.' + String(apex).trim().toLowerCase();
+}
+
+function hostCoveredByCert(host, apex, middle) {
+  const name = String(host || '').trim().toLowerCase();
+  const root = String(apex || '').trim().toLowerCase();
+  const label = String(middle || '').trim().toLowerCase();
+  if (!name || !certificateNames(root, label).length) return false;
+  if (name === root) return true;
+  const suffix = '.' + label + '.' + root;
+  if (!name.endsWith(suffix)) return false;
+  const probe = name.slice(0, -suffix.length);
+  return validMiddle(probe) && !probe.includes('.');
+}
+
+function siteBuildPlan(domain) {
+  const skip = { build: false, issueCert: false, level: '', middle: '', apex: '' };
+  if (!usablePoolDomain(domain) || !domain.httpsReady) return skip;
+  const apex = String(domain.apex || '').trim().toLowerCase();
+  if (protectedApex(apex)) return skip;
+  if (domain.admittedLevel === 'root') {
+    return { build: true, issueCert: false, level: 'root', middle: '', apex };
+  }
+  const middle = String(domain.certMiddle || '').trim().toLowerCase();
+  if (!validMiddle(middle)) return skip;
+  return { build: true, issueCert: false, level: 'third', middle, apex };
+}
+
+const CERT_RENEW_MS = 21 * 24 * 60 * 60 * 1000;
+const CERT_RETRY_MS = 10 * 60 * 1000;
+
+function domainsNeedingCert(rows, now) {
+  const at = now instanceof Date ? now.getTime() : Number(now) || Date.now();
+  return (rows || []).filter((row) => {
+    if (!row || protectedApex(row.apex)) return false;
+    if (row.usable !== true || row.status !== 'active' || row.wechatState !== 'safe') return false;
+    if (row.httpsStatus === 'pending') return false;
+    if (!row.certPem) {
+      if (row.httpsStatus === 'failed' && row.httpsCheckedAt && at - Number(row.httpsCheckedAt) < CERT_RETRY_MS) {
+        return false;
+      }
+      return true;
+    }
+    if (row.notAfter && Number(row.notAfter) - at < CERT_RENEW_MS) return true;
+    return false;
+  });
+}
+
+function poolNginxConf({ apex, middle, certPath, keyPath, serveRoot } = {}) {
+  const names = certificateNames(apex, middle);
+  if (!names.length) return '';
+  const serverNames = ['*.' + String(middle).trim().toLowerCase() + '.' + String(apex).trim().toLowerCase()];
+  if (serveRoot) serverNames.push(String(apex).trim().toLowerCase());
+  const cert = String(certPath || '');
+  const key = String(keyPath || '');
+  if (!cert || !key || cert.includes('\n') || key.includes('\n')) return '';
+  return [
+    'server {',
+    '    listen 443 ssl http2;',
+    '    server_name ' + serverNames.join(' ') + ';',
+    '    ssl_certificate     ' + cert + ';',
+    '    ssl_certificate_key ' + key + ';',
+    '    ssl_protocols TLSv1.2 TLSv1.3;',
+    '',
+    '    location / {',
+    '        proxy_pass http://127.0.0.1:80;',
+    '        proxy_set_header Host $host;',
+    '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;',
+    '        proxy_set_header X-Forwarded-Proto https;',
+    '        proxy_http_version 1.1;',
+    '        proxy_set_header Upgrade $http_upgrade;',
+    '        proxy_set_header Connection "upgrade";',
+    '    }',
+    '}',
+    '',
+  ].join('\n');
 }
 
 function usablePoolDomain(domain) {
@@ -286,11 +417,13 @@ function usablePoolDomain(domain) {
     && domain.usable === true
     && domain.status === 'active'
     && domain.wechatState === 'safe'
+    && domain.httpsReady === true
   );
 }
 
 function isUsableSite(site) {
   if (!site || site.status === 'discarded' || site.status === 'blocked') return false;
+  if (site.httpsOk !== true) return false;
   if (site.wechatState !== 'safe') return false;
   const host = String(site.host || '').trim().toLowerCase();
   if (!host || host.includes('/')) return false;
@@ -501,6 +634,16 @@ module.exports = {
   randomLabel,
   buildCheckHost,
   buildSiteHost,
+  validMiddle,
+  protectedApex,
+  chooseCertMiddle,
+  certificateNames,
+  dnsChallengeName,
+  probeHost,
+  hostCoveredByCert,
+  siteBuildPlan,
+  domainsNeedingCert,
+  poolNginxConf,
   validCheckHost,
   validApex,
   wechatStatusText,

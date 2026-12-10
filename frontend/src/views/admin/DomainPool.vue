@@ -180,7 +180,7 @@ onMounted(() => {
         三级、二级、根域名全部是停止访问或继续访问才不入库。检测失败不算正常。
         入库后全体客服轮询共用，不需要再授权，也不单独分配。建站只加随机前缀，例如 https://hu1.h16.example.com，不加路径。
         已建的三级主机后来变成停止访问时，会再查二级；二级也是停止访问就再查根域名。根域名仍正常就继续用，并且改在根域名上建站。三级、二级、根域名都不正常才废弃。
-        解析仍是 DNS-only（灰色云朵）A 记录，指向访客前端。每分钟会给还没有 https 未拦截站点的客服补一个。
+        解析仍是 DNS-only（灰色云朵）A 记录，指向访客前端。入库时就为固定的二级标签申请 *.二级.根域名 证书，预热和建站不再现场申请。证书装好并且 https 能打开之后，才会把链接交给客服。每分钟会给还没有可用站点的客服补一个。
       </p>
     </div>
 
@@ -248,6 +248,16 @@ onMounted(() => {
           <template #default="{ row }">
             <span v-if="row.admittedLevel === 'root'" class="mono">根域名通过</span>
             <span v-else class="mono">{{ row.checkHost || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="证书" width="120">
+          <template #default="{ row }">
+            <span v-if="row.httpsReady">可用</span>
+            <span v-else-if="row.httpsStatus === 'issued'">待安装</span>
+            <span v-else-if="row.httpsStatus === 'pending'">准备中</span>
+            <span v-else-if="row.httpsStatus === 'failed'">失败</span>
+            <span v-else-if="row.usable">未准备</span>
+            <span v-else>—</span>
           </template>
         </el-table-column>
         <el-table-column label="检测结果" width="120">

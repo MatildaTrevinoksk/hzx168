@@ -41,6 +41,10 @@ export interface DomainPoolItem {
   dnsTargetIp: string
   rejectReason: string
   admittedLevel?: string
+  certMiddle?: string
+  httpsReady?: boolean
+  httpsStatus?: string
+  httpsError?: string
   boundTeamId: number | null
   boundAgentId: number | null
   boundTeamUsername: string

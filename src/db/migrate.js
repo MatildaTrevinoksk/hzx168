@@ -473,6 +473,30 @@ async function migrate() {
     ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS admitted_level VARCHAR(16) NOT NULL DEFAULT ''
   `);
   await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS cert_middle VARCHAR(8) NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS https_status VARCHAR(20) NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS https_ready BOOLEAN NOT NULL DEFAULT FALSE
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS https_error TEXT NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS https_not_after TIMESTAMPTZ
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS https_checked_at TIMESTAMPTZ
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS cert_pem TEXT NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS key_pem TEXT NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS domain_pool_sites (
       id                SERIAL PRIMARY KEY,
       pool_id           INTEGER NOT NULL REFERENCES domain_pool(id) ON DELETE CASCADE,
@@ -492,6 +516,9 @@ async function migrate() {
       created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool_sites ADD COLUMN IF NOT EXISTS https_ok BOOLEAN NOT NULL DEFAULT FALSE
   `);
   await pool.query(`DROP INDEX IF EXISTS uniq_domain_pool_sites_host`);
   await pool.query(`

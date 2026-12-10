@@ -391,7 +391,16 @@ test('site hostnames use a random prefix only and no path suffix', () => {
 });
 
 function poolDomain(id, apex) {
-  return { id, apex, usable: true, status: 'active', wechatState: 'safe' };
+  return {
+    id,
+    apex,
+    usable: true,
+    status: 'active',
+    wechatState: 'safe',
+    httpsReady: true,
+    certMiddle: 'wmo',
+    admittedLevel: 'third',
+  };
 }
 
 test('round-robin assigns normal domains and repeats the only remaining one', () => {
@@ -435,6 +444,7 @@ test('preheat gives every 客服 one https unblocked site and reuses a single do
       url: 'https://aaa.bbb.only.com',
       wechatState: 'safe',
       status: 'active',
+      httpsOk: true,
     }, {
       agentId: 2,
       host: 'ccc.ddd.only.com',
@@ -453,6 +463,7 @@ test('preheat gives every 客服 one https unblocked site and reuses a single do
         url: 'https://' + host,
         wechatState: 'safe',
         status: 'active',
+        httpsOk: true,
       };
     },
   });
@@ -546,4 +557,24 @@ test('third blocked and second blocked discards the domain when the root is not 
   assert.equal(continued.discard, false);
   assert.equal(continued.checkedRoot, false);
   assert.equal(continued.secondHost, 'h16.xxx.com');
+});
+
+test('preheat does not build a site or apply for a certificate before HTTPS is ready', async () => {
+  let built = 0;
+  const result = await logic.ensureAgentSites({
+    agents: [{ id: 1, teamId: 1 }],
+    sites: [],
+    domains: [{ ...poolDomain(1, 'example.com'), httpsReady: false }],
+    cursor: 0,
+    buildSite: async () => {
+      built += 1;
+      return null;
+    },
+  });
+  assert.equal(built, 0);
+  assert.equal(result.created.length, 0);
+  assert.equal(result.complete, false);
+  const plan = logic.siteBuildPlan(poolDomain(1, 'example.com'));
+  assert.equal(plan.issueCert, false);
+  assert.equal(plan.middle, 'wmo');
 });

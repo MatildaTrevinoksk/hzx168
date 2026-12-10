@@ -5,6 +5,7 @@ const { pool } = require('../db/pool');
 const cloudflare = require('./cloudflare');
 const wechatBlock = require('./wechat-block');
 const logic = require('./domain-pool-logic');
+const poolHttps = require('./pool-https');
 
 const SETTING_TOKEN = 'cloudflare_api_token';
 const SETTING_IP = 'visitor_frontend_ip';
@@ -180,6 +181,10 @@ function publicRow(row, binding) {
     dnsTargetIp: row.dns_target_ip || '',
     rejectReason: row.reject_reason || '',
     admittedLevel: row.admitted_level || '',
+    certMiddle: row.cert_middle || '',
+    httpsReady: row.https_ready === true,
+    httpsStatus: row.https_status || '',
+    httpsError: row.https_error || '',
     boundTeamId: bound.team_id || null,
     boundAgentId: bound.agent_id || null,
     boundTeamUsername: bound.team_username || '',
@@ -337,6 +342,7 @@ async function importZone({ id, name, token, ip, checkHost } = {}) {
       recordId: prev.dns_record_id,
     }).catch(() => {});
   }
+  if (saved && saved.usable) scheduleCertPrep(saved.id);
   return { ok: true, apex, item: publicRow(saved) };
 }
 
@@ -512,12 +518,9 @@ function mapAssignable(row) {
     usable: row.usable === true,
     wechatState: row.wechat_state || '',
     admittedLevel: row.admitted_level || '',
+    httpsReady: row.https_ready === true,
+    certMiddle: row.cert_middle || '',
   };
-}
-
-function apexDnsProtected(apex) {
-  const host = String(apex || '').trim().toLowerCase().replace(/^www\./, '');
-  return host === 'hzx168.cc' || host === 'hzx188.cc' || host === 'localhost';
 }
 
 function mapSite(row) {
@@ -532,6 +535,7 @@ function mapSite(row) {
     url: host ? 'https://' + host : '',
     wechatState: row.wechat_state || '',
     status: row.status || '',
+    httpsOk: row.https_ok === true,
   };
 }
 
@@ -555,6 +559,7 @@ async function listForTeam(teamId) {
       WHERE s.team_id = $1
         AND s.status = 'active'
         AND s.wechat_state = 'safe'
+        AND s.https_ok = TRUE
         AND p.usable = TRUE
         AND p.status = 'active'
       ORDER BY s.id DESC`,
@@ -637,9 +642,11 @@ async function hostForAgent(agentId) {
       WHERE s.agent_id = $1
         AND s.status = 'active'
         AND s.wechat_state = 'safe'
+        AND s.https_ok = TRUE
         AND p.usable = TRUE
         AND p.status = 'active'
         AND p.wechat_state = 'safe'
+        AND p.https_ready = TRUE
       ORDER BY s.id DESC
       LIMIT 1`,
     [agentId]
@@ -667,9 +674,11 @@ async function hostsForAgents(agents) {
       WHERE s.agent_id = ANY($1::int[])
         AND s.status = 'active'
         AND s.wechat_state = 'safe'
+        AND s.https_ok = TRUE
         AND p.usable = TRUE
         AND p.status = 'active'
         AND p.wechat_state = 'safe'
+        AND p.https_ready = TRUE
       ORDER BY s.id`,
     [ids]
   );
@@ -698,9 +707,11 @@ async function lookupBinding(host) {
       WHERE lower(s.host) = $1
         AND s.status = 'active'
         AND s.wechat_state = 'safe'
+        AND s.https_ok = TRUE
         AND p.usable = TRUE
         AND p.status = 'active'
         AND p.wechat_state = 'safe'
+        AND p.https_ready = TRUE
       ORDER BY s.id DESC
       LIMIT 1`,
     [key]
@@ -725,8 +736,8 @@ async function listUsableHosts() {
      UNION
      SELECT s.host FROM domain_pool_sites s
        JOIN domain_pool p ON p.id = s.pool_id
-      WHERE s.status = 'active' AND s.wechat_state = 'safe' AND s.host <> ''
-        AND p.usable = TRUE AND p.status = 'active'`
+      WHERE s.status = 'active' AND s.wechat_state = 'safe' AND s.https_ok = TRUE AND s.host <> ''
+        AND p.usable = TRUE AND p.status = 'active' AND p.https_ready = TRUE`
   );
   return rows.map((row) => row.host);
 }
@@ -744,9 +755,9 @@ async function listEnabledAgents() {
 
 async function listAssignableDomains() {
   const { rows } = await pool.query(
-    `SELECT id, apex, zone_id, status, usable, wechat_state, admitted_level
+    `SELECT id, apex, zone_id, status, usable, wechat_state, admitted_level, https_ready, cert_middle
        FROM domain_pool
-      WHERE usable = TRUE AND status = 'active' AND wechat_state = 'safe'
+      WHERE usable = TRUE AND status = 'active' AND wechat_state = 'safe' AND https_ready = TRUE
       ORDER BY id`
   );
   return rows.map(mapAssignable);
@@ -783,11 +794,16 @@ async function discardPool(poolId, reason) {
 }
 
 async function createCheckedSite({ agentId, teamId, domain, token, ip }) {
-  const atRoot = domain.admittedLevel === 'root';
-  if (atRoot && apexDnsProtected(domain.apex)) return null;
+  const plan = logic.siteBuildPlan(domain);
+  if (!plan.build) return null;
+  const atRoot = plan.level === 'root';
   const tries = atRoot ? 1 : SITE_PREFIX_TRIES;
   for (let i = 0; i < tries; i += 1) {
-    const built = logic.buildSiteHost(domain.apex, undefined, atRoot ? { level: 'root' } : undefined);
+    const built = logic.buildSiteHost(domain.apex, undefined, {
+      level: plan.level,
+      middle: plan.middle,
+    });
+    if (!logic.hostCoveredByCert(built.host, domain.apex, domain.certMiddle || plan.middle)) return null;
     let dns;
     try {
       dns = await cloudflare.upsertAddressRecord({
@@ -807,6 +823,18 @@ async function createCheckedSite({ agentId, teamId, domain, token, ip }) {
       result = { state: 'unknown', detail: (err && err.message) || '检测失败' };
     }
     const state = (result && result.state) || 'unknown';
+    const tls = state === 'safe' ? await poolHttps.probeHttps(built.host) : { ok: false };
+    if (state === 'safe' && !tls.ok) {
+      if (!atRoot) {
+        await pool.query(
+          `UPDATE domain_pool
+              SET https_ready = FALSE, https_status = 'issued', https_error = $2, https_checked_at = NOW(), updated_at = NOW()
+            WHERE id = $1`,
+          [domain.id, String(tls.error || 'https unavailable').slice(0, 200)]
+        );
+      }
+      return null;
+    }
     if (state !== 'safe') {
       await cloudflare.applyCleanup({
         token,
@@ -822,11 +850,11 @@ async function createCheckedSite({ agentId, teamId, domain, token, ip }) {
         `INSERT INTO domain_pool_sites (
             pool_id, team_id, agent_id, host, probe_label, middle_label,
             wechat_state, wechat_status, wechat_detail, wechat_checked_at,
-            status, dns_record_id, dns_created, dns_prev
+            status, https_ok, dns_record_id, dns_created, dns_prev
           ) VALUES (
             $1, $2, $3, $4, $5, $6,
             'safe', '正常', $7, NOW(),
-            'active', $8, $9, $10::jsonb
+            'active', TRUE, $8, $9, $10::jsonb
           )
           RETURNING *`,
         [
@@ -971,18 +999,222 @@ async function preheatOnce() {
   return result;
 }
 
+const preparingIds = new Set();
+let prepRunning = false;
+
+async function ensureAcmeAccountKey() {
+  const stored = await getSetting('acme_account_key');
+  if (stored) {
+    const pem = decryptSecret(stored);
+    if (pem) return pem;
+  }
+  const created = await poolHttps.createAccountKey();
+  await setSetting('acme_account_key', encryptSecret(created));
+  return created;
+}
+
+async function markCoveredSites(poolId, apex, middle) {
+  const { rows } = await pool.query(
+    `SELECT id, host FROM domain_pool_sites
+      WHERE pool_id = $1 AND status = 'active' AND wechat_state = 'safe' AND https_ok = FALSE`,
+    [poolId]
+  );
+  for (const row of rows) {
+    if (!logic.hostCoveredByCert(row.host, apex, middle)) continue;
+    const probed = await poolHttps.probeHttps(row.host);
+    if (!probed.ok) continue;
+    await pool.query(
+      'UPDATE domain_pool_sites SET https_ok = TRUE, updated_at = NOW() WHERE id = $1',
+      [row.id]
+    );
+  }
+}
+
+async function prepareDomainById(id) {
+  const poolId = Number(id);
+  if (!Number.isInteger(poolId) || preparingIds.has(poolId)) return;
+  preparingIds.add(poolId);
+  try {
+    const { rows } = await pool.query('SELECT * FROM domain_pool WHERE id = $1', [poolId]);
+    const row = rows[0];
+    if (!row || row.usable !== true || row.status !== 'active' || row.wechat_state !== 'safe') return;
+    if (logic.protectedApex(row.apex)) return;
+    const sites = await pool.query(
+      `SELECT middle_label FROM domain_pool_sites WHERE pool_id = $1 AND middle_label <> ''`,
+      [poolId]
+    );
+    let middle = logic.chooseCertMiddle({
+      certMiddle: row.cert_middle,
+      siteMiddles: sites.rows.map((item) => item.middle_label),
+      admissionMiddle: row.middle_label,
+    });
+    if (!middle) middle = logic.randomLabel();
+    await pool.query(
+      `UPDATE domain_pool
+          SET cert_middle = $2, https_status = 'pending', https_error = '', updated_at = NOW()
+        WHERE id = $1`,
+      [poolId, middle]
+    );
+    const token = await readToken();
+    const visitor = await getVisitorIp();
+    await cloudflare.upsertAddressRecord({
+      token,
+      zoneId: row.zone_id,
+      name: '*.' + middle + '.' + row.apex,
+      content: visitor.ip,
+    });
+    const issued = await poolHttps.issueCertificate({
+      apex: row.apex,
+      middle,
+      zoneId: row.zone_id,
+      token,
+      accountKeyPem: await ensureAcmeAccountKey(),
+    });
+    await pool.query(
+      `UPDATE domain_pool
+          SET cert_pem = $2,
+              key_pem = $3,
+              https_status = 'issued',
+              https_ready = FALSE,
+              https_not_after = $4,
+              https_error = '',
+              https_checked_at = NOW(),
+              updated_at = NOW()
+        WHERE id = $1`,
+      [poolId, issued.fullchain, encryptSecret(issued.privkey), issued.notAfter]
+    );
+    if (process.env.POOL_HTTPS_APPLY === '1') {
+      await poolHttps.applyIssuedCert({
+        apex: row.apex,
+        middle,
+        fullchain: issued.fullchain,
+        privkey: issued.privkey,
+        serveRoot: row.admitted_level === 'root',
+      });
+    }
+    const probed = await poolHttps.probeHttps(logic.probeHost(row.apex, middle));
+    await pool.query(
+      `UPDATE domain_pool
+          SET https_ready = $2,
+              https_status = CASE WHEN $2 THEN 'ready' ELSE 'issued' END,
+              https_error = $3,
+              https_checked_at = NOW(),
+              updated_at = NOW()
+        WHERE id = $1`,
+      [poolId, probed.ok === true, probed.ok ? '' : String(probed.error || '').slice(0, 200)]
+    );
+    if (probed.ok) await markCoveredSites(poolId, row.apex, middle);
+  } catch (err) {
+    const message = cloudflare.redact(String((err && err.message) || err), '');
+    await pool.query(
+      `UPDATE domain_pool
+          SET https_status = 'failed', https_error = $2, https_checked_at = NOW(), updated_at = NOW()
+        WHERE id = $1 AND https_status = 'pending'`,
+      [poolId, message.slice(0, 300)]
+    ).catch(() => {});
+    console.error('[domain-pool] cert', message);
+  } finally {
+    preparingIds.delete(poolId);
+  }
+}
+
+function scheduleCertPrep(poolId) {
+  setImmediate(() => {
+    prepareDomainById(poolId).catch((err) => console.error('[domain-pool] cert', err && err.message));
+  });
+}
+
+async function prepareMissingCerts() {
+  if (prepRunning) return;
+  prepRunning = true;
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, apex, usable, status, wechat_state, https_status, cert_pem, https_not_after, https_checked_at
+         FROM domain_pool
+        WHERE usable = TRUE AND status = 'active' AND wechat_state = 'safe'
+        ORDER BY id`
+    );
+    const needing = logic.domainsNeedingCert(rows.map((row) => ({
+      id: row.id,
+      apex: row.apex,
+      usable: row.usable === true,
+      status: row.status,
+      wechatState: row.wechat_state || '',
+      httpsStatus: row.https_status || '',
+      certPem: row.cert_pem || '',
+      notAfter: row.https_not_after ? new Date(row.https_not_after).getTime() : 0,
+      httpsCheckedAt: row.https_checked_at ? new Date(row.https_checked_at).getTime() : 0,
+    })), Date.now());
+    for (const row of needing) await prepareDomainById(row.id);
+  } finally {
+    prepRunning = false;
+  }
+}
+
+async function refreshHttpsReady() {
+  const { rows } = await pool.query(
+    `SELECT id, apex, cert_middle, https_ready
+       FROM domain_pool
+      WHERE usable = TRUE AND status = 'active' AND wechat_state = 'safe'
+        AND cert_pem <> '' AND cert_middle <> '' AND https_status <> 'pending'`
+  );
+  for (const row of rows) {
+    if (logic.protectedApex(row.apex)) continue;
+    const probed = await poolHttps.probeHttps(logic.probeHost(row.apex, row.cert_middle));
+    if (probed.ok !== (row.https_ready === true)) {
+      await pool.query(
+        `UPDATE domain_pool
+            SET https_ready = $2,
+                https_status = CASE WHEN $2 THEN 'ready' ELSE https_status END,
+                https_error = $3,
+                https_checked_at = NOW(),
+                updated_at = NOW()
+          WHERE id = $1`,
+        [row.id, probed.ok === true, probed.ok ? '' : String(probed.error || '').slice(0, 200)]
+      );
+    }
+    if (probed.ok) await markCoveredSites(row.id, row.apex, row.cert_middle);
+  }
+}
+
+async function listIssuedCerts() {
+  const { rows } = await pool.query(
+    `SELECT apex, cert_middle, cert_pem, key_pem, admitted_level
+       FROM domain_pool
+      WHERE cert_pem <> '' AND key_pem <> '' AND cert_middle <> ''
+      ORDER BY apex`
+  );
+  const list = [];
+  for (const row of rows) {
+    if (logic.protectedApex(row.apex)) continue;
+    const privkey = decryptSecret(row.key_pem);
+    if (!privkey) continue;
+    list.push({
+      apex: row.apex,
+      middle: row.cert_middle,
+      fullchain: row.cert_pem,
+      privkey,
+      serveRoot: row.admitted_level === 'root',
+    });
+  }
+  return list;
+}
+
 let maintenanceTimer = null;
 let maintenanceRunning = false;
 
 async function maintenanceTick() {
   if (maintenanceRunning) return { skipped: true };
   maintenanceRunning = true;
+  const prep = prepareMissingCerts().catch((err) => console.error('[domain-pool] cert prep', err && err.message));
   try {
     const reviewed = await reviewActiveSites();
+    await refreshHttpsReady();
     const preheated = await preheatOnce();
     return { reviewed, preheated };
   } finally {
     maintenanceRunning = false;
+    prep.catch(() => {});
   }
 }
 
@@ -1031,6 +1263,7 @@ module.exports = {
   hostsForAgents,
   lookupBinding,
   listUsableHosts,
+  listIssuedCerts,
   startMaintenance,
 };
 
