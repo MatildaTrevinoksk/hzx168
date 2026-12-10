@@ -11,7 +11,7 @@ const { pool } = require('../db/pool');
 
 const router = express.Router();
 
-/** 权限状态 + 可指向的客服列表 */
+/** 入口部署概览。enabled 恒为 true：所有一级团队默认可创建入口。 */
 router.get('/portal/overview', async (req, res) => {
   try {
     const enabled = await hasGrant(req.teamId);

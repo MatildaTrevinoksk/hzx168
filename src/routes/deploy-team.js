@@ -3,7 +3,6 @@ const {
   publicSession,
   publicAccount,
   listPlatforms,
-  grantedPlatformSet,
   listAccounts,
   getAccount,
   createQrSession,
@@ -21,6 +20,7 @@ const {
   republishLink,
   bindNetlifySite,
 } = require('../lib/deploy');
+const { isOpenPlatform } = require('../lib/platform-access');
 
 
 const router = express.Router();
@@ -31,13 +31,12 @@ function actor(req) {
 
 router.get('/deploy-platforms', async (req, res) => {
   try {
-    const granted = await grantedPlatformSet(req.teamId);
     const rows = await listPlatforms();
     res.json({
       code: 0,
       data: {
         list: rows
-          .filter((row) => row.status === 'enabled' && granted.has(row.code))
+          .filter((row) => isOpenPlatform(row))
           .map((row) => ({
             code: row.code,
             name: row.name,
@@ -47,7 +46,7 @@ router.get('/deploy-platforms', async (req, res) => {
     });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ code: 500, message: '获取接口权限失败' });
+    res.status(500).json({ code: 500, message: '获取部署接口失败' });
   }
 });
 

@@ -141,9 +141,7 @@ const router = createRouter({
         },
         {
           path: 'portal',
-          name: 'admin-portal',
-          component: () => import('@/views/admin/PortalGrants.vue'),
-          meta: { requiresAdmin: true },
+          redirect: `${ADMIN_PATH}/users`,
         },
         {
           path: 'domain-pool',
