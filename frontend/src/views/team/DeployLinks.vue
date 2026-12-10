@@ -106,7 +106,7 @@ function linkTitle(row: Pick<DeployLink, 'title' | 'platformName' | 'accountName
 }
 
 function statusLabel(row: DeployLink) {
-  if (row.status === 'revoked') return '权限已收回'
+  if (row.status === 'revoked') return '接口已停用'
   if (row.status === 'disabled') return '已关闭'
   if (!row.usable) return '不可用'
   return '已发布'
@@ -120,7 +120,7 @@ function statusType(row: DeployLink) {
 }
 
 function statusReason(row: DeployLink) {
-  if (row.status === 'revoked') return '超管已收回接口权限，该链接已不可用'
+  if (row.status === 'revoked') return '该部署接口已停用，链接暂时无法访问'
   if (row.status === 'published' && !row.usable) return '托管账号已关闭或不可用，该链接暂时无法访问'
   return ''
 }

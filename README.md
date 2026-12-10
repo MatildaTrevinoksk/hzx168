@@ -42,11 +42,12 @@ npm start
 - 进程启动后定时检测站点是否被微信拦截。团队端可调用 `POST /api/team/sites/check-wechat` 和 `POST /api/team/wechat-check`。
 - 域名商城（`/api/admin/domain-shop`、`/api/team/domain-shop`）和钱包（`/api/admin/wallet`、`/api/team/wallet`）路由不再挂载。历史表和站点数据仍保留。
 
-### 部署接口
+### 部署接口与入口部署
 
-部署平台、托管账号和部署链接相关接口：
+已启用的部署接口、以及入口部署，对所有一级团队默认开放。`team_platform_grants` 和 `team_portal_grants` 仍保留历史数据，访问时不再读取。管理端不再提供按团队授权的页面或接口。
 
-- 管理端：`/api/admin/deploy-platforms`、`/api/admin/users/:id/platform-grants`（用户列表含 `platformGrants`）
+- 管理端：`/api/admin/deploy-platforms`（只返回接口本身的配置；用户列表里的 `platformGrants` 只是历史记录）
 - 团队端：`/api/team/deploy-platforms`、`/api/team/hosted-accounts`、`/api/team/deploy-targets`、`/api/team/deploy-links`
+- 团队端入口：`/api/team/portal/overview`、`/api/team/portal/entries`（`enabled` 恒为 true）
 - 客服端（只读，不含凭证）：`/api/agent/hosted-accounts`、`/api/agent/deploy-links`
-- 公开：`/api/deploy/bind/:ticket`、`/api/deploy/go/:publicId`
+- 公开：`/api/deploy/bind/:ticket`、`/api/deploy/go/:publicId`、`/api/portal/:slug`

@@ -32,6 +32,7 @@ export interface PublicUser {
   welcomeAvatar?: string
   welcomeAvatarThumb?: string
   welcomeAvatarOriginal?: string
+  /** 历史授权记录，访问控制已不再使用 */
   platformGrants?: string[]
   balanceUsdt?: number
   balanceCny?: number
@@ -329,17 +330,6 @@ export interface AdminDeployPlatform {
   code?: string
   hasSecret?: boolean
   appSecret?: string
-}
-
-export interface TeamPlatformGrant {
-  platform: string
-  name: string
-  grantedAt: string
-}
-
-export interface PlatformGrantPayload {
-  list: TeamPlatformGrant[]
-  platforms: string[]
 }
 
 export interface TeamDeployPlatform {

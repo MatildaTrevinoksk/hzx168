@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted } from 'vue'
 import { Cellphone, ChatDotRound, Goods, Link, Monitor, Promotion, Search, Setting, Share, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
@@ -9,14 +9,12 @@ import { useChatSocket } from '@/composables/useChatSocket'
 import { usePresenceStore } from '@/stores/presence'
 import { armNotifySound } from '@/utils/notifySound'
 import { useTeamStore } from '@/stores/team'
-import { fetchPortalOverview } from '@/api/portal'
 
 const router = useRouter()
 const route = useRoute()
 const session = useSessionStore()
 const team = useTeamStore()
 const presence = usePresenceStore()
-const portalEnabled = ref(false)
 
 useChatSocket({
   token: () => session.state.token,
@@ -38,8 +36,8 @@ const menus = computed(() => {
   const group2: any[] = [
     { path: '/home/my-sites', label: '我的站点', icon: Monitor },
     { path: '/home/wechat-check', label: '微信域名检测', icon: Search },
+    { path: '/home/portal', label: '入口部署', icon: Promotion },
   ]
-  if (portalEnabled.value) group2.push({ path: '/home/portal', label: '入口部署', icon: Promotion })
   items.push({ label: '域名服务', icon: Goods, children: group2 })
 
   // 托管与部署
@@ -75,9 +73,6 @@ onMounted(() => {
   team.loadProfile().catch(() => {})
   team.loadAgents().catch(() => {})
   team.loadDeployNav().catch(() => {})
-  fetchPortalOverview()
-    .then((ov) => { portalEnabled.value = ov.enabled })
-    .catch(() => {})
 })
 </script>
 

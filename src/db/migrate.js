@@ -257,6 +257,7 @@ async function migrate() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  // 历史按团队授权。部署接口已默认对所有团队开放，表保留但不参与校验。
   await pool.query(`
     CREATE TABLE IF NOT EXISTS team_platform_grants (
       id         SERIAL PRIMARY KEY,
@@ -327,6 +328,7 @@ async function migrate() {
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_deploy_links_team ON deploy_links (team_id, created_at DESC)`);
 
   // ---- 入口部署（portal）----
+  // 历史按团队授权。入口部署已默认对所有一级团队开放，表保留但不参与校验。
   await pool.query(`
     CREATE TABLE IF NOT EXISTS team_portal_grants (
       team_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
