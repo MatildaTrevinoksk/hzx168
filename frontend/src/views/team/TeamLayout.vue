@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { Cellphone, ChatDotRound, Goods, Link, Monitor, Promotion, Search, Setting, Share, User } from '@element-plus/icons-vue'
+import { Cellphone, ChatDotRound, Collection, Goods, Key, Link, Monitor, Promotion, Search, Setting, Share, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import WorkbenchLayout from '@/components/cs/WorkbenchLayout.vue'
@@ -29,7 +29,9 @@ const menus = computed(() => {
   // 客服与域名
   const group1: any[] = []
   if (team.showAgentsNav) group1.push({ path: '/home/agents', label: '客服管理', icon: User })
-  group1.push({ path: '/home/domains', label: '固定域名管理', icon: Link })
+  group1.push({ path: '/home/domains', label: '固定链接', icon: Link })
+  group1.push({ path: '/home/domain-pool', label: '域名池', icon: Collection })
+  group1.push({ path: '/home/agent-login', label: '话务页登录地址', icon: Key })
   if (group1.length) items.push({ label: '客服与域名', icon: User, children: group1 })
 
   // 域名服务

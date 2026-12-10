@@ -78,6 +78,16 @@ const router = createRouter({
           component: () => import('@/views/team/TeamDomains.vue'),
         },
         {
+          path: 'domain-pool',
+          name: 'team-domain-pool',
+          component: () => import('@/views/team/TeamPoolDomains.vue'),
+        },
+        {
+          path: 'agent-login',
+          name: 'team-agent-login',
+          component: () => import('@/views/team/TeamAgentLogins.vue'),
+        },
+        {
           path: 'hosted-accounts',
           name: 'team-hosted-accounts',
           component: () => import('@/views/team/HostedAccounts.vue'),
