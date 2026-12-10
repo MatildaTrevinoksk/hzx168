@@ -2,6 +2,7 @@ const express = require('express');
 const { resolveEntry } = require('../lib/portal');
 const { renderMessagePage } = require('../lib/deploy');
 const { pool } = require('../db/pool');
+const domainPool = require('../lib/domain-pool');
 
 const router = express.Router();
 
@@ -28,11 +29,17 @@ async function loadTarget(slug) {
   );
   if (t.rows[0]) {
     const row = t.rows[0];
+    let host = '';
+    try {
+      host = await domainPool.hostForTeam(row.id);
+    } catch (err) {
+      console.error('[domain-pool] portal team', err && err.message);
+    }
     return {
       type: 'team',
       name: row.cs_nickname || row.username,
       avatar: row.cs_avatar || '',
-      chatUrl: `${ORIGIN}/c/${slug}`,
+      chatUrl: host ? `https://${host}` : `${ORIGIN}/c/${slug}`,
     };
   }
   const a = await pool.query(
@@ -44,12 +51,19 @@ async function loadTarget(slug) {
   const agent = a.rows[0];
   if (!agent || agent.status !== 'enabled' || agent.team_status !== 'enabled') return null;
   const d = await pool.query(`SELECT domain FROM team_domains WHERE agent_id = $1`, [agent.id]);
-  const domain = d.rows[0] && d.rows[0].domain;
+  let host = d.rows[0] && d.rows[0].domain;
+  if (!host) {
+    try {
+      host = await domainPool.hostForAgent(agent.id);
+    } catch (err) {
+      console.error('[domain-pool] portal agent', err && err.message);
+    }
+  }
   return {
     type: 'agent',
     name: agent.cs_nickname || agent.name || slug,
     avatar: agent.cs_avatar || '',
-    chatUrl: domain ? `https://${domain}` : `${ORIGIN}/c/${slug}`,
+    chatUrl: host ? `https://${host}` : `${ORIGIN}/c/${slug}`,
   };
 }
 

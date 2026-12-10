@@ -11,15 +11,24 @@ const loading = ref(false)
 const savingDomain = ref('')
 const domains = ref<TeamDomain[]>([])
 const unavailable = ref('')
-const picks = ref<Record<string, number | null>>({})
+const picks = ref<Record<string, number | 'team' | null>>({})
+
+function pickOf(item: TeamDomain): number | 'team' | null {
+  if (item.useForTeam) return 'team'
+  return item.agentId
+}
+
+function entryLabel(domain: string) {
+  const row = domains.value.find((item) => item.domain === domain)
+  return `https://${row?.entryHost || domain}`
+}
 
 const agents = computed(() => team.agents)
 
-function assignedAgentId(domain: string) {
-  return domains.value.find((item) => item.domain === domain)?.agentId ?? null
-}
-
-function otherDomainOf(agentId: number, current: string) {
+function otherDomainOf(agentId: number | 'team', current: string) {
+  if (agentId === 'team') {
+    return domains.value.find((item) => item.useForTeam && item.domain !== current)?.domain || ''
+  }
   return domains.value.find((item) => item.agentId === agentId && item.domain !== current)?.domain || ''
 }
 
@@ -30,8 +39,8 @@ async function load() {
     if (!team.agents.length) await team.loadAgents().catch(() => {})
     const list = await teamApi.fetchDomains()
     domains.value = list
-    const next: Record<string, number | null> = {}
-    for (const item of list) next[item.domain] = item.agentId
+    const next: Record<string, number | 'team' | null> = {}
+    for (const item of list) next[item.domain] = pickOf(item)
     picks.value = next
   } catch (error) {
     const message = error instanceof Error ? error.message : '加载失败'
@@ -44,38 +53,38 @@ async function load() {
   }
 }
 
-async function assign(domain: string, agentId: number | null) {
-  const current = assignedAgentId(domain)
-  if (current === agentId) return
-  if (agentId != null) {
-    const occupied = otherDomainOf(agentId, domain)
-    if (occupied) {
-      try {
-        await ElMessageBox.confirm(
-          `该客服已绑定 ${occupied}，确定改绑到 ${domain}？原域名将空出，对话入口改为 https://${domain}。`,
-          '改绑域名',
-          { type: 'warning', confirmButtonText: '改绑', cancelButtonText: '取消' },
-        )
-      } catch {
-        picks.value[domain] = current
-        return
-      }
-    } else {
-      try {
-        await ElMessageBox.confirm(
-          `分配后，该客服的对话入口将改为 https://${domain}，原来的 hzx168.cc 链接会失效且不跳转。确定分配？`,
-          '分配域名',
-          { type: 'warning', confirmButtonText: '分配', cancelButtonText: '取消' },
-        )
-      } catch {
-        picks.value[domain] = current
-        return
-      }
+async function assign(domain: string, value: number | 'team' | null) {
+  const current = picks.value[domain] ?? null
+  if (current === value) return
+  const useForTeam = value === 'team'
+  const agentId = typeof value === 'number' ? value : null
+  const poolRow = domains.value.find((item) => item.domain === domain)?.source === 'pool'
+  const entry = entryLabel(domain)
+  const who = useForTeam ? '一级团队' : '该客服'
+  if (value != null) {
+    const occupied = otherDomainOf(value, domain)
+    const occupiedText = poolRow
+      ? `${who}已绑定 ${occupied}，确定改绑到 ${domain}？原域名将空出，对话入口改为 ${entry}。`
+      : `该客服已绑定 ${occupied}，确定改绑到 ${domain}？原域名将空出，对话入口改为 https://${domain}。`
+    const freshText = poolRow
+      ? `分配后，${who}的对话入口将改为 ${entry}。原来的 hzx168.cc/c/账号 链接仍然可以打开。确定分配？`
+      : `分配后，该客服的对话入口将改为 https://${domain}，原来的 hzx168.cc 链接会失效且不跳转。确定分配？`
+    try {
+      await ElMessageBox.confirm(occupied ? occupiedText : freshText, occupied ? '改绑域名' : '分配域名', {
+        type: 'warning',
+        confirmButtonText: occupied ? '改绑' : '分配',
+        cancelButtonText: '取消',
+      })
+    } catch {
+      picks.value[domain] = current
+      return
     }
   } else {
     try {
       await ElMessageBox.confirm(
-        `取消分配后，该客服的对话链接将恢复为原来的 hzx168.cc 地址。确定取消？`,
+        poolRow
+          ? '取消分配后，对话链接恢复为原来的 hzx168.cc 地址，并且不会自动再领一个域名池域名。确定取消？'
+          : '取消分配后，该客服的对话链接将恢复为原来的 hzx168.cc 地址。确定取消？',
         '取消分配',
         { type: 'warning', confirmButtonText: '取消分配', cancelButtonText: '返回' },
       )
@@ -86,12 +95,13 @@ async function assign(domain: string, agentId: number | null) {
   }
   savingDomain.value = domain
   try {
-    domains.value = await teamApi.assignDomain({ domain, agentId })
-    const next: Record<string, number | null> = { ...picks.value }
-    for (const item of domains.value) next[item.domain] = item.agentId
+    domains.value = await teamApi.assignDomain({ domain, agentId, useForTeam })
+    const next: Record<string, number | 'team' | null> = { ...picks.value }
+    for (const item of domains.value) next[item.domain] = pickOf(item)
     picks.value = next
     await team.loadAgents().catch(() => {})
-    ElMessage.success(agentId != null ? '已分配' : '已取消分配')
+    await team.loadProfile().catch(() => {})
+    ElMessage.success(value != null ? '已分配' : '已取消分配')
   } catch (error) {
     picks.value[domain] = current
     ElMessage.error(error instanceof Error ? error.message : '保存失败')
@@ -117,19 +127,23 @@ onMounted(load)
   <div class="page">
     <div class="intro">
       <h2>我的域名</h2>
-      <p>把已解析到本系统的域名分配给客服后，对话入口改为该域名根地址，例如 https://ywbpkj.top，不再带 /c/账号。原来的 hzx168.cc 对话链接会失效且不跳转；取消分配后恢复原链接。一个域名只能分给一名客服，每名客服也只能绑一个。</p>
+      <p>固定域名仍按原来的方式，分配给客服后入口是域名根地址。域名池里检测通过的域名不用管理员再授权，一级团队和客服都可以直接使用或改绑。域名池的访客入口是三级主机，例如 https://hu3.x5b.example.com。一个域名同时只给一个入口。</p>
     </div>
 
     <el-alert v-if="unavailable" type="warning" :closable="false" :title="unavailable" class="banner" />
 
     <el-card v-loading="loading" shadow="never" class="card">
       <el-table v-if="domains.length" :data="domains" empty-text="暂无可用域名">
-        <el-table-column label="域名" min-width="180">
+        <el-table-column label="域名" min-width="220">
           <template #default="{ row }">
             <div class="domain">{{ row.domain }}</div>
+            <div v-if="row.source === 'pool' && row.entryHost" class="muted">入口 {{ row.entryHost }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="分配给客服" min-width="220">
+        <el-table-column label="来源" width="100">
+          <template #default="{ row }">{{ row.source === 'pool' ? '域名池' : '固定' }}</template>
+        </el-table-column>
+        <el-table-column label="分配给" min-width="220">
           <template #default="{ row }">
             <el-select
               :model-value="picks[row.domain] ?? null"
@@ -138,8 +152,9 @@ onMounted(load)
               placeholder="未分配"
               :disabled="savingDomain === row.domain"
               style="width: 100%"
-              @update:model-value="(value: number | null) => assign(row.domain, value ?? null)"
+              @update:model-value="(value: number | 'team' | null) => assign(row.domain, value ?? null)"
             >
+              <el-option v-if="row.source === 'pool'" label="一级团队（本账号）" value="team" />
               <el-option
                 v-for="agent in agents"
                 :key="agent.id"

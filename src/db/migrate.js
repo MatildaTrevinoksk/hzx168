@@ -393,6 +393,80 @@ async function migrate() {
   await pool.query(`
     ALTER TABLE conversations ADD COLUMN IF NOT EXISTS entry_url TEXT NOT NULL DEFAULT ''
   `);
+
+  // 域名池：Cloudflare 导入的访客入口。Token 加密后放 system_settings，不回传明文。
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS system_settings (
+      key        TEXT PRIMARY KEY,
+      value      TEXT NOT NULL DEFAULT '',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS domain_pool (
+      id                SERIAL PRIMARY KEY,
+      apex              VARCHAR(255) NOT NULL UNIQUE,
+      zone_id           VARCHAR(64) NOT NULL DEFAULT '',
+      probe_label       VARCHAR(8) NOT NULL DEFAULT '',
+      middle_label      VARCHAR(8) NOT NULL DEFAULT '',
+      check_host        VARCHAR(255) NOT NULL DEFAULT '',
+      status            VARCHAR(20) NOT NULL DEFAULT 'pending',
+      usable            BOOLEAN NOT NULL DEFAULT FALSE,
+      wechat_state      VARCHAR(20) NOT NULL DEFAULT '',
+      wechat_status     VARCHAR(20) NOT NULL DEFAULT '',
+      wechat_detail     TEXT NOT NULL DEFAULT '',
+      wechat_copy       TEXT NOT NULL DEFAULT '',
+      wechat_checked_at TIMESTAMPTZ,
+      attempt_count     INTEGER NOT NULL DEFAULT 0,
+      dns_status        VARCHAR(20) NOT NULL DEFAULT '',
+      dns_detail        TEXT NOT NULL DEFAULT '',
+      dns_target_ip     VARCHAR(64) NOT NULL DEFAULT '',
+      dns_record_id     VARCHAR(64) NOT NULL DEFAULT '',
+      dns_created       BOOLEAN NOT NULL DEFAULT FALSE,
+      dns_prev          JSONB,
+      reject_reason     TEXT NOT NULL DEFAULT '',
+      created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_domain_pool_check_host
+      ON domain_pool (check_host) WHERE check_host <> ''
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS domain_pool_bindings (
+      id         SERIAL PRIMARY KEY,
+      pool_id    INTEGER NOT NULL UNIQUE REFERENCES domain_pool(id) ON DELETE CASCADE,
+      team_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      agent_id   INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+      host       VARCHAR(255) NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_pool_binding_agent
+      ON domain_pool_bindings (agent_id) WHERE agent_id IS NOT NULL
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_pool_binding_team_self
+      ON domain_pool_bindings (team_id) WHERE agent_id IS NULL
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS domain_pool_opt_outs (
+      id         SERIAL PRIMARY KEY,
+      team_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      agent_id   INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_pool_opt_team
+      ON domain_pool_opt_outs (team_id) WHERE agent_id IS NULL
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_pool_opt_agent
+      ON domain_pool_opt_outs (agent_id) WHERE agent_id IS NOT NULL
+  `);
 }
 
 module.exports = { migrate, slug };

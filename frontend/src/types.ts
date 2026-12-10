@@ -312,6 +312,9 @@ export interface TeamDomain {
   agentUsername?: string
   chatUrl?: string
   chatSlug?: string
+  source?: 'legacy' | 'pool'
+  entryHost?: string
+  useForTeam?: boolean
 }
 
 export type PlatformCode = 'qwen' | 'doubao'

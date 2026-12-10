@@ -146,6 +146,12 @@ const router = createRouter({
           meta: { requiresAdmin: true },
         },
         {
+          path: 'domain-pool',
+          name: 'admin-domain-pool',
+          component: () => import('@/views/admin/DomainPool.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
           path: 'domain-shop',
           redirect: `${ADMIN_PATH}/users`,
         },
