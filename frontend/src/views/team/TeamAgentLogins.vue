@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useTeamStore } from '@/stores/team'
 import type { Agent } from '@/types'
@@ -8,10 +8,11 @@ import { copyText } from '@/utils/chat'
 const team = useTeamStore()
 const loading = ref(false)
 
-const loginUrl = computed(() => {
-  if (typeof window === 'undefined') return '/login'
-  return `${window.location.origin}/login`
-})
+function operatorLink(row: Agent): string {
+  if (row.operatorUrl) return row.operatorUrl
+  if (row.operatorCode) return `${window.location.origin}/hw/${encodeURIComponent(row.operatorCode)}`
+  return ''
+}
 
 function agentLabel(row: Agent) {
   return row.csNickname || row.name || row.username
@@ -46,7 +47,7 @@ onMounted(load)
   <div class="page">
     <div class="intro">
       <h2>话务页登录地址</h2>
-      <p>每名客服用自己的登录账号打开下面的地址，进入话务页。地址在每行右侧，可以直接复制。</p>
+      <p>每名客服有自己的话务页登录地址。地址在每行右侧，可以直接复制。</p>
     </div>
 
     <el-card v-loading="loading" shadow="never" class="card">
@@ -58,11 +59,12 @@ onMounted(load)
           </template>
         </el-table-column>
         <el-table-column label="登录地址" min-width="280">
-          <template #default>
-            <div class="link-cell">
-              <span class="url">{{ loginUrl }}</span>
-              <el-button type="primary" link @click="copyLink(loginUrl)">复制</el-button>
+          <template #default="{ row }">
+            <div v-if="operatorLink(row)" class="link-cell">
+              <span class="url">{{ operatorLink(row) }}</span>
+              <el-button type="primary" link @click="copyLink(operatorLink(row))">复制</el-button>
             </div>
+            <span v-else class="muted">—</span>
           </template>
         </el-table-column>
       </el-table>

@@ -95,6 +95,8 @@ export interface Agent {
   chatSlug: string
   chatUrl: string
   embedCode: string
+  operatorUrl?: string
+  operatorCode?: string
   chatDomain?: string
   lastLoginAt?: string | null
   lastLoginIp?: string
