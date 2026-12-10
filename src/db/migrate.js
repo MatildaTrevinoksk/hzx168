@@ -469,6 +469,42 @@ async function migrate() {
     CREATE UNIQUE INDEX IF NOT EXISTS uniq_pool_opt_agent
       ON domain_pool_opt_outs (agent_id) WHERE agent_id IS NOT NULL
   `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS admitted_level VARCHAR(16) NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS domain_pool_sites (
+      id                SERIAL PRIMARY KEY,
+      pool_id           INTEGER NOT NULL REFERENCES domain_pool(id) ON DELETE CASCADE,
+      team_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      agent_id          INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+      host              VARCHAR(255) NOT NULL,
+      probe_label       VARCHAR(8) NOT NULL DEFAULT '',
+      middle_label      VARCHAR(8) NOT NULL DEFAULT '',
+      wechat_state      VARCHAR(20) NOT NULL DEFAULT '',
+      wechat_status     VARCHAR(20) NOT NULL DEFAULT '',
+      wechat_detail     TEXT NOT NULL DEFAULT '',
+      wechat_checked_at TIMESTAMPTZ,
+      status            VARCHAR(20) NOT NULL DEFAULT 'active',
+      dns_record_id     VARCHAR(64) NOT NULL DEFAULT '',
+      dns_created       BOOLEAN NOT NULL DEFAULT FALSE,
+      dns_prev          JSONB,
+      created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_domain_pool_sites_host
+      ON domain_pool_sites (host)
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_domain_pool_sites_agent
+      ON domain_pool_sites (agent_id)
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_domain_pool_sites_pool
+      ON domain_pool_sites (pool_id)
+  `);
 }
 
 module.exports = { migrate, slug };

@@ -15,6 +15,7 @@ const { migrate } = require('./db/migrate');
 const { initGeo } = require('./lib/geo');
 const { attachWs } = require('./ws');
 const wechatBlock = require('./lib/wechat-block');
+const domainPool = require('./lib/domain-pool');
 
 const app = express();
 app.disable('x-powered-by');
@@ -70,6 +71,7 @@ async function start() {
   await initGeo();
   deployLib.startSessionSync();
   wechatBlock.startWechatBlockCheck();
+  domainPool.startMaintenance();
   qwen.warmup();
   const server = http.createServer(app);
   attachWs(server);

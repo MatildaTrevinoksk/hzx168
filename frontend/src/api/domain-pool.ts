@@ -40,6 +40,7 @@ export interface DomainPoolItem {
   dnsDetail: string
   dnsTargetIp: string
   rejectReason: string
+  admittedLevel?: string
   boundTeamId: number | null
   boundAgentId: number | null
   boundTeamUsername: string

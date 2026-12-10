@@ -56,9 +56,10 @@ function rejectReason(state, dnsOk, dnsError) {
 }
 
 /**
- * Only a safe WeChat result plus working DNS can be stored as usable.
- * continue / blocked / unknown stay in the list so the admin can see why,
- * but usable is forced false.
+ * Only a 正常 (safe) WeChat result can be stored as usable.
+ * 继续访问, 停止访问 (拦截), and 检测失败 do not qualify.
+ * DNS must succeed for a third- or second-level probe. The root is checked
+ * without changing its existing A record.
  */
 function finalizeAdmission(input) {
   const state = (input && input.wechatState) || 'unknown';
@@ -108,19 +109,22 @@ function describeTries(tries) {
     .slice(0, 500);
 }
 
-async function runAttempt({ built, ip, zoneId, cf, checkHost, createdByUs }) {
-  let dns;
-  try {
-    dns = await cf.upsertAddressRecord({ zoneId, name: built.host, content: ip });
-  } catch (err) {
-    return {
-      ...built,
-      dnsOk: false,
-      dnsError: (err && err.message) || '解析失败',
-      state: '',
-      result: null,
-      dns: null,
-    };
+async function runAttempt({ built, ip, zoneId, cf, checkHost, createdByUs, skipDns }) {
+  let dns = null;
+  if (!skipDns) {
+    try {
+      dns = await cf.upsertAddressRecord({ zoneId, name: built.host, content: ip });
+    } catch (err) {
+      return {
+        ...built,
+        dnsOk: false,
+        dnsSkipped: false,
+        dnsError: (err && err.message) || '解析失败',
+        state: '',
+        result: null,
+        dns: null,
+      };
+    }
   }
   let result;
   try {
@@ -131,6 +135,7 @@ async function runAttempt({ built, ip, zoneId, cf, checkHost, createdByUs }) {
   return {
     ...built,
     dnsOk: true,
+    dnsSkipped: !!skipDns,
     state: (result && result.state) || 'unknown',
     result,
     dns,
@@ -171,46 +176,278 @@ function finish(tries, winner) {
   });
 }
 
+function levelPassed(attempt) {
+  return !!(attempt && attempt.state === 'safe' && attempt.dnsOk);
+}
+
 /**
- * Try the previously recorded host first. If it is not 正常, generate new
- * 3+3 labels until one is safe or the attempt budget is used up.
- * DNS for a failed attempt is removed when this system created it.
+ * Check a generated third-level host, then its second-level parent, then the
+ * root. The first 正常 level is enough to store the apex. 拦截 (停止访问) and
+ * 继续访问 skip that level. 检测失败 is not 正常. The root is not given a new
+ * A record, so an existing apex site is left alone.
  */
-async function admitDomain({ apex, zoneId, ip, cf, checkHost, attempts, randomIndex, pinned }) {
+function admissionLevels(apex, randomIndex) {
+  const probe = randomLabel(randomIndex);
+  const middle = randomLabel(randomIndex);
+  return [
+    {
+      level: 'third',
+      probe,
+      middle,
+      host: probe + '.' + middle + '.' + apex,
+      skipDns: false,
+    },
+    {
+      level: 'second',
+      probe,
+      middle,
+      host: middle + '.' + apex,
+      skipDns: false,
+    },
+    {
+      level: 'root',
+      probe: '',
+      middle: '',
+      host: apex,
+      skipDns: true,
+    },
+  ];
+}
+
+async function admitDomain({ apex, zoneId, ip, cf, checkHost, randomIndex }) {
   const tries = [];
-  const limit = attemptLimit(attempts);
-  if (pinned && pinned.host) {
+  const levels = admissionLevels(apex, randomIndex);
+  for (const level of levels) {
     const attempt = await runAttempt({
       built: {
-        probe: pinned.probe || '',
-        middle: pinned.middle || '',
-        host: pinned.host,
-        url: 'https://' + pinned.host + '/',
+        probe: level.probe,
+        middle: level.middle,
+        host: level.host,
+        url: 'https://' + level.host + '/',
+        level: level.level,
       },
       ip,
       zoneId,
       cf,
       checkHost,
-      createdByUs: !!pinned.createdByUs,
-    });
-    tries.push(attempt);
-    if (attempt.dnsOk && attempt.state === 'safe') return finish(tries, attempt);
-    await cleanupAttempt(cf, zoneId, attempt);
-  }
-  for (let i = tries.length; i < limit; i += 1) {
-    const attempt = await runAttempt({
-      built: buildCheckHost(apex, randomIndex),
-      ip,
-      zoneId,
-      cf,
-      checkHost,
       createdByUs: false,
+      skipDns: level.skipDns,
     });
     tries.push(attempt);
-    if (attempt.dnsOk && attempt.state === 'safe') return finish(tries, attempt);
+    if (levelPassed(attempt)) {
+      const out = finish(tries, attempt);
+      out.admittedLevel = level.level;
+      if (level.level === 'root') {
+        out.checkHost = '';
+        out.probe = '';
+        out.middle = '';
+        out.dnsRecordId = '';
+        out.dnsCreated = false;
+        out.dnsPrev = null;
+      }
+      return out;
+    }
     await cleanupAttempt(cf, zoneId, attempt);
   }
-  return finish(tries, null);
+  const rejected = finish(tries, null);
+  rejected.admittedLevel = '';
+  return rejected;
+}
+
+/**
+ * Site hostname: two random 3-character labels in front of the root.
+ * No path and no extra suffix after the domain.
+ * Example: https://hu1.h16.xxx.com
+ */
+function buildSiteHost(apex, randomIndex) {
+  const built = buildCheckHost(apex, randomIndex);
+  return {
+    probe: built.probe,
+    middle: built.middle,
+    host: built.host,
+    url: 'https://' + built.host,
+  };
+}
+
+function usablePoolDomain(domain) {
+  return !!(
+    domain
+    && domain.usable === true
+    && domain.status === 'active'
+    && domain.wechatState === 'safe'
+  );
+}
+
+function isUsableSite(site) {
+  if (!site || site.status === 'discarded' || site.status === 'blocked') return false;
+  if (site.wechatState !== 'safe') return false;
+  const host = String(site.host || '').trim().toLowerCase();
+  if (!host || host.includes('/')) return false;
+  return String(site.url || '') === 'https://' + host;
+}
+
+function secondLevelOf(host, apex) {
+  const value = String(host || '').trim().toLowerCase();
+  const root = String(apex || '').trim().toLowerCase();
+  if (!value || !root || !value.endsWith('.' + root)) return '';
+  const prefix = value.slice(0, -(root.length + 1));
+  const labels = prefix.split('.').filter(Boolean);
+  if (labels.length < 2) return '';
+  return labels[labels.length - 1] + '.' + root;
+}
+
+/**
+ * A built third-level host that later becomes 停止访问 is checked at its
+ * second-level parent only. A blocked second level discards the whole apex.
+ * The root is not consulted: an apex that would still check 正常 is discarded
+ * anyway, because this rule does not fall back to the root.
+ */
+async function reviewThirdLevelBlock({ host, apex, nextState, checkHost }) {
+  if (nextState !== 'blocked') {
+    return { checkSecond: false, discard: false, secondHost: '', secondState: '', checkedRoot: false };
+  }
+  const secondHost = secondLevelOf(host, apex);
+  if (!secondHost) {
+    return { checkSecond: false, discard: false, secondHost: '', secondState: '', checkedRoot: false };
+  }
+  let result;
+  try {
+    result = await checkHost(secondHost);
+  } catch (err) {
+    result = { state: 'unknown', detail: (err && err.message) || '检测失败' };
+  }
+  const secondState = (result && result.state) || 'unknown';
+  return {
+    checkSecond: true,
+    discard: secondState === 'blocked',
+    secondHost,
+    secondState,
+    checkedRoot: false,
+  };
+}
+
+async function planSiteReviews({ sites, checkHost }) {
+  const actions = [];
+  for (const site of sites || []) {
+    if (!site || site.wechatState !== 'safe' || site.status !== 'active') continue;
+    let current;
+    try {
+      current = await checkHost(site.host);
+    } catch (err) {
+      current = { state: 'unknown', detail: (err && err.message) || '检测失败' };
+    }
+    const state = (current && current.state) || 'unknown';
+    if (state === 'unknown') {
+      actions.push({ type: 'keep', siteId: site.id, poolId: site.poolId, state: 'safe' });
+      continue;
+    }
+    if (state === 'safe') {
+      actions.push({ type: 'keep', siteId: site.id, poolId: site.poolId, state: 'safe' });
+      continue;
+    }
+    if (state === 'continue') {
+      actions.push({ type: 'unusable', siteId: site.id, poolId: site.poolId, state: 'continue' });
+      continue;
+    }
+    if (state !== 'blocked') continue;
+    const review = await reviewThirdLevelBlock({
+      host: site.host,
+      apex: site.apex,
+      nextState: 'blocked',
+      checkHost,
+    });
+    actions.push({
+      type: review.discard ? 'discard-domain' : 'block-site',
+      siteId: site.id,
+      poolId: site.poolId,
+      apex: site.apex,
+      state: 'blocked',
+      secondHost: review.secondHost,
+      secondState: review.secondState,
+      checkedRoot: false,
+    });
+  }
+  return actions;
+}
+
+function selectAssignments({ agents, sites, domains, cursor }) {
+  const usable = (domains || []).filter(usablePoolDomain);
+  const byAgent = new Map();
+  for (const site of sites || []) {
+    const id = site.agentId;
+    if (!byAgent.has(id)) byAgent.set(id, []);
+    byAgent.get(id).push(site);
+  }
+  let next = Number(cursor) || 0;
+  if (next < 0) next = 0;
+  const assignments = [];
+  for (const agent of agents || []) {
+    const owned = byAgent.get(agent.id) || [];
+    if (owned.some(isUsableSite)) continue;
+    if (!usable.length) {
+      assignments.push({ agentId: agent.id, teamId: agent.teamId, domain: null });
+      continue;
+    }
+    const index = next % usable.length;
+    assignments.push({
+      agentId: agent.id,
+      teamId: agent.teamId,
+      domain: usable[index],
+    });
+    next = (index + 1) % usable.length;
+  }
+  return { assignments, cursor: next };
+}
+
+function agentCovered(agentId, sites) {
+  return (sites || []).some((site) => site.agentId === agentId && isUsableSite(site));
+}
+
+async function ensureAgentSites({ agents, sites, domains, cursor, buildSite, maxRounds }) {
+  const rounds = Math.max(1, Number(maxRounds) || 3);
+  let currentSites = (sites || []).slice();
+  let currentDomains = (domains || []).slice();
+  let currentCursor = Number(cursor) || 0;
+  const created = [];
+  for (let round = 0; round < rounds; round += 1) {
+    if ((agents || []).every((agent) => agentCovered(agent.id, currentSites))) {
+      return { cursor: currentCursor, created, complete: true };
+    }
+    const plan = selectAssignments({
+      agents,
+      sites: currentSites,
+      domains: currentDomains,
+      cursor: currentCursor,
+    });
+    const pending = plan.assignments.filter((item) => item.domain);
+    if (!pending.length) {
+      return {
+        cursor: currentCursor,
+        created,
+        complete: (agents || []).every((agent) => agentCovered(agent.id, currentSites)),
+      };
+    }
+    currentCursor = plan.cursor;
+    let progressed = false;
+    for (const item of pending) {
+      const built = await buildSite(item);
+      if (built && built.discardedDomainId != null) {
+        currentDomains = currentDomains.filter((domain) => domain.id !== built.discardedDomainId);
+        progressed = true;
+      }
+      if (built && isUsableSite(built)) {
+        currentSites.push({ ...built, agentId: built.agentId || item.agentId });
+        created.push({ ...built, agentId: built.agentId || item.agentId });
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+  }
+  return {
+    cursor: currentCursor,
+    created,
+    complete: (agents || []).every((agent) => agentCovered(agent.id, currentSites)),
+  };
 }
 
 module.exports = {
@@ -219,6 +456,7 @@ module.exports = {
   RESERVED_APEX,
   randomLabel,
   buildCheckHost,
+  buildSiteHost,
   validCheckHost,
   validApex,
   wechatStatusText,
@@ -226,4 +464,12 @@ module.exports = {
   cleanupPlan,
   attemptLimit,
   admitDomain,
+  admissionLevels,
+  secondLevelOf,
+  isUsableSite,
+  usablePoolDomain,
+  reviewThirdLevelBlock,
+  planSiteReviews,
+  selectAssignments,
+  ensureAgentSites,
 };
