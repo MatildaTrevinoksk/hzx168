@@ -135,7 +135,11 @@ export async function fetchDomains(): Promise<TeamDomain[]> {
   return unwrap<{ list: TeamDomain[] }>(data).list
 }
 
-export async function assignDomain(payload: { domain: string; agentId: number | null }): Promise<TeamDomain[]> {
+export async function assignDomain(payload: {
+  domain: string
+  agentId: number | null
+  useForTeam?: boolean
+}): Promise<TeamDomain[]> {
   const { data } = await http.patch('/team/domains', payload)
   return unwrap<{ list: TeamDomain[] }>(data).list
 }

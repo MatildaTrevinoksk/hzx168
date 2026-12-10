@@ -4,7 +4,7 @@ const multer = require('multer');
 const { pool } = require('../db/pool');
 const { required, requireRole, publicUser } = require('../middleware/auth');
 const {
-  teamPublicProfile,
+  teamPublicProfileResolved,
   publicAgent,
   publicAgentsResolved,
   publicAgentResolved,
@@ -59,7 +59,7 @@ function validName(value) {
 
 router.get('/profile', async (req, res) => {
   const enabledCount = await countEnabledAgents(req.user.id);
-  const profile = teamPublicProfile(req.user);
+  const profile = await teamPublicProfileResolved(req.user);
   res.json({
     code: 0,
     data: {
@@ -108,7 +108,7 @@ router.patch('/profile', async (req, res) => {
   res.json({
     code: 0,
     message: '已更新',
-    data: { ...publicUser(req.user), ...teamPublicProfile(req.user), enabledAgentCount: enabledCount },
+    data: { ...publicUser(req.user), ...(await teamPublicProfileResolved(req.user)), enabledAgentCount: enabledCount },
   });
 });
 
@@ -444,10 +444,12 @@ router.get('/domains', async (req, res) => {
 
 router.patch('/domains', async (req, res) => {
   const domain = req.body && req.body.domain;
-  const agentId = req.body ? req.body.agentId : undefined;
-  const result = await assignTeamDomain(req.user.id, domain, agentId);
+  const useForTeam = !!(req.body && (req.body.useForTeam || req.body.owner === 'team'));
+  const agentId = useForTeam ? null : (req.body ? req.body.agentId : undefined);
+  const result = await assignTeamDomain(req.user.id, domain, agentId, { useForTeam });
   if (result.error) return res.status(result.error).json({ code: result.error, message: result.message });
-  res.json({ code: 0, message: agentId ? '已分配' : '已取消分配', data: { list: result.list } });
+  const message = useForTeam ? '已分配给团队' : (agentId ? '已分配' : '已取消分配');
+  res.json({ code: 0, message, data: { list: result.list } });
 });
 
 

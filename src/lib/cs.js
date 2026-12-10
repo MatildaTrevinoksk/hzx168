@@ -5,6 +5,7 @@ const { pool } = require('../db/pool');
 const { collectDeviceInput } = require('./device');
 const image = require('./image');
 const { slug } = require('../db/migrate');
+const domainPool = require('./domain-pool');
 
 const PUBLIC_ORIGIN = (process.env.PUBLIC_ORIGIN || 'https://hzx168.cc').replace(/\/$/, '');
 const UPLOAD_DIR = process.env.UPLOAD_DIR || '/var/www/huazhixiao/uploads';
@@ -83,8 +84,17 @@ async function getDomainsByAgentIds(ids) {
 
 async function withAgentDomain(agent) {
   if (!agent) return agent;
-  if (agent.chat_domain !== undefined && agent.chat_domain !== null) return agent;
-  return { ...agent, chat_domain: await getDomainByAgentId(agent.id) };
+  let domain = agent.chat_domain;
+  if (!domain) domain = await getDomainByAgentId(agent.id);
+  if (!domain) {
+    try {
+      domain = await domainPool.hostForAgent(agent.id);
+    } catch (err) {
+      console.error('[domain-pool] agent link', err && err.message);
+      domain = '';
+    }
+  }
+  return { ...agent, chat_domain: domain || '' };
 }
 
 async function publicAgentResolved(agent) {
@@ -92,8 +102,18 @@ async function publicAgentResolved(agent) {
 }
 
 async function publicAgentsResolved(rows) {
-  const map = await getDomainsByAgentIds((rows || []).map((row) => row.id));
-  return (rows || []).map((row) => publicAgent({ ...row, chat_domain: map.get(row.id) || '' }));
+  const list = rows || [];
+  const map = await getDomainsByAgentIds(list.map((row) => row.id));
+  let poolMap = new Map();
+  try {
+    poolMap = await domainPool.hostsForAgents(list.filter((row) => !map.get(row.id)));
+  } catch (err) {
+    console.error('[domain-pool] agent links', err && err.message);
+  }
+  return list.map((row) => publicAgent({
+    ...row,
+    chat_domain: map.get(row.id) || poolMap.get(row.id) || '',
+  }));
 }
 
 function publicTeamDomain(row) {
@@ -121,12 +141,42 @@ async function listTeamDomains(teamId) {
       ORDER BY d.domain`,
     [teamId]
   );
-  return rows.map(publicTeamDomain);
+  const legacy = rows.map((row) => ({
+    ...publicTeamDomain(row),
+    source: 'legacy',
+    entryHost: row.domain,
+    useForTeam: false,
+  }));
+  let pooled = [];
+  try {
+    pooled = await domainPool.listForTeam(teamId);
+  } catch (err) {
+    console.error('[domain-pool] list', err && err.message);
+  }
+  return [...legacy, ...pooled];
 }
 
-async function assignTeamDomain(teamId, domain, agentId) {
+async function assignTeamDomain(teamId, domain, agentId, options = {}) {
+  const useForTeam = !!(options && options.useForTeam);
   const host = normalizeDomain(domain);
   if (!host) return { error: 400, message: '域名不正确' };
+  const legacyOwned = await pool.query(
+    `SELECT 1 FROM team_domains WHERE team_id = $1 AND domain = $2`,
+    [teamId, host]
+  );
+  if (!legacyOwned.rowCount) {
+    try {
+      if (await domainPool.isPoolDomain(host)) {
+        const result = await domainPool.assignForTeam(teamId, host, { agentId, useForTeam });
+        if (result.error) return result;
+        return { list: await listTeamDomains(teamId) };
+      }
+    } catch (err) {
+      console.error('[domain-pool] assign', err && err.message);
+      return { error: 500, message: '分配域名失败' };
+    }
+  }
+  if (useForTeam) return { error: 400, message: '固定域名只能分配给客服' };
   const current = await pool.query(
     `SELECT * FROM team_domains WHERE team_id = $1 AND domain = $2`,
     [teamId, host]
@@ -165,6 +215,13 @@ async function assignTeamDomain(teamId, domain, agentId) {
     throw err;
   } finally {
     client.release();
+  }
+  if (nextAgentId) {
+    try {
+      await domainPool.releaseAgent(nextAgentId);
+    } catch (err) {
+      console.error('[domain-pool] release agent', err && err.message);
+    }
   }
   return { list: await listTeamDomains(teamId) };
 }
@@ -443,6 +500,24 @@ function teamPublicProfile(user) {
     ...publicWelcome(user),
     ...publicServiceHours(user),
   };
+}
+
+async function teamPublicProfileResolved(user) {
+  const profile = teamPublicProfile(user);
+  if (!user || !user.id) return profile;
+  try {
+    const host = await domainPool.hostForTeam(user.id);
+    if (!host) return profile;
+    return {
+      ...profile,
+      chatDomain: host,
+      chatUrl: chatUrl(user.chat_slug, host),
+      embedCode: embedCode(user.chat_slug, host),
+    };
+  } catch (err) {
+    console.error('[domain-pool] team link', err && err.message);
+    return profile;
+  }
 }
 
 function agentPublicProfile(agent) {
@@ -743,7 +818,8 @@ async function getChannelByHost(req) {
   }
 
   const agent = rows[0];
-  if (!agent || agent.status !== 'enabled' || agent.team_status !== 'enabled') return null;
+  if (!agent) return channelFromPoolHost(host);
+  if (agent.status !== 'enabled' || agent.team_status !== 'enabled') return null;
   return { ownerType: 'agent', owner: agent, teamId: agent.team_id, profile: agentPublicProfile(agent) };
 }
 
@@ -813,7 +889,55 @@ async function loadOwnEntryDomains() {
     const domain = normalizeDomain(row.domain);
     if (domain) set.add(domain);
   }
+  try {
+    const hosts = await domainPool.listUsableHosts();
+    for (const host of hosts) {
+      const domain = normalizeDomain(host);
+      if (domain) set.add(domain);
+    }
+  } catch (err) {
+    if (!err || err.code !== '42P01') console.error('[domain-pool] entry hosts', err && err.message);
+  }
   return set;
+}
+
+function invalidateOwnEntryCache() {
+  ownEntryDomainCache = { at: 0, set: null };
+}
+
+async function channelFromPoolHost(host) {
+  let binding = null;
+  try {
+    binding = await domainPool.lookupBinding(host);
+  } catch (err) {
+    if (!err || err.code !== '42P01') console.error('[domain-pool] host', err && err.message);
+    return null;
+  }
+  if (!binding) return null;
+  if (binding.agent_id) {
+    const agentRes = await pool.query(
+      `SELECT a.*, u.status AS team_status
+         FROM agents a
+         JOIN users u ON u.id = a.team_id
+        WHERE a.id = $1`,
+      [binding.agent_id]
+    );
+    const agent = agentRes.rows[0];
+    if (!agent || agent.status !== 'enabled' || agent.team_status !== 'enabled') return null;
+    agent.chat_domain = binding.host;
+    return { ownerType: 'agent', owner: agent, teamId: agent.team_id, profile: agentPublicProfile(agent) };
+  }
+  const userRes = await pool.query(
+    `SELECT * FROM users WHERE id = $1 AND role = 'user' AND status = 'enabled'`,
+    [binding.team_id]
+  );
+  const user = userRes.rows[0];
+  if (!user) return null;
+  const profile = teamPublicProfile(user);
+  profile.chatDomain = binding.host;
+  profile.chatUrl = chatUrl(user.chat_slug, binding.host);
+  profile.embedCode = embedCode(user.chat_slug, binding.host);
+  return { ownerType: 'team', owner: user, teamId: user.id, profile };
 }
 
 async function getOwnEntryDomains() {
@@ -1396,6 +1520,7 @@ module.exports = {
   publicAvatar,
   publicAvatarOriginal,
   teamPublicProfile,
+  teamPublicProfileResolved,
   agentPublicProfile,
   publicAgent,
   publicChannelView,
@@ -1430,6 +1555,7 @@ module.exports = {
   rememberEntryUrl,
   visibleEntryUrl,
   getOwnEntryDomains,
+  invalidateOwnEntryCache,
   conversationForStaff,
   publicConversation,
   listConversations,

@@ -261,6 +261,9 @@ router.delete('/domains/:id', async (req, res) => {
 });
 
 
+const domainPoolAdminRoutes = require('./domain-pool-admin');
+router.use(domainPoolAdminRoutes);
+
 const deployAdminRoutes = require('./deploy-admin');
 router.use(deployAdminRoutes);
 
