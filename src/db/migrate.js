@@ -493,9 +493,10 @@ async function migrate() {
       updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  await pool.query(`DROP INDEX IF EXISTS uniq_domain_pool_sites_host`);
   await pool.query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS uniq_domain_pool_sites_host
-      ON domain_pool_sites (host)
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_domain_pool_sites_host_agent
+      ON domain_pool_sites (host, agent_id)
   `);
   await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_domain_pool_sites_agent

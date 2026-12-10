@@ -259,13 +259,24 @@ async function admitDomain({ apex, zoneId, ip, cf, checkHost, randomIndex }) {
  * No path and no extra suffix after the domain.
  * Example: https://hu1.h16.xxx.com
  */
-function buildSiteHost(apex, randomIndex) {
-  const built = buildCheckHost(apex, randomIndex);
+function buildSiteHost(apex, randomIndex, options) {
+  const root = String(apex || '').trim().toLowerCase();
+  if (options && options.level === 'root') {
+    return {
+      probe: '',
+      middle: '',
+      host: root,
+      url: 'https://' + root,
+      level: 'root',
+    };
+  }
+  const built = buildCheckHost(root, randomIndex);
   return {
     probe: built.probe,
     middle: built.middle,
     host: built.host,
     url: 'https://' + built.host,
+    level: 'third',
   };
 }
 
@@ -296,33 +307,60 @@ function secondLevelOf(host, apex) {
   return labels[labels.length - 1] + '.' + root;
 }
 
+function emptyReview() {
+  return {
+    checkSecond: false,
+    discard: false,
+    useRoot: false,
+    secondHost: '',
+    secondState: '',
+    rootHost: '',
+    rootState: '',
+    checkedRoot: false,
+  };
+}
+
+async function readCheckState(checkHost, host) {
+  try {
+    const result = await checkHost(host);
+    return (result && result.state) || 'unknown';
+  } catch (err) {
+    return 'unknown';
+  }
+}
+
 /**
  * A built third-level host that later becomes 停止访问 is checked at its
- * second-level parent only. A blocked second level discards the whole apex.
- * The root is not consulted: an apex that would still check 正常 is discarded
- * anyway, because this rule does not fall back to the root.
+ * second-level parent. If that parent is also 停止访问, the root is checked.
+ * A 正常 root is kept and later sites are built on the root itself.
+ * The apex is discarded only when the third level, the second level, and the
+ * root are all not 正常. 停止访问, 继续访问, and 检测失败 are not 正常.
  */
 async function reviewThirdLevelBlock({ host, apex, nextState, checkHost }) {
-  if (nextState !== 'blocked') {
-    return { checkSecond: false, discard: false, secondHost: '', secondState: '', checkedRoot: false };
-  }
+  if (nextState !== 'blocked') return emptyReview();
   const secondHost = secondLevelOf(host, apex);
-  if (!secondHost) {
-    return { checkSecond: false, discard: false, secondHost: '', secondState: '', checkedRoot: false };
+  if (!secondHost) return emptyReview();
+  const secondState = await readCheckState(checkHost, secondHost);
+  if (secondState !== 'blocked') {
+    return {
+      ...emptyReview(),
+      checkSecond: true,
+      secondHost,
+      secondState,
+    };
   }
-  let result;
-  try {
-    result = await checkHost(secondHost);
-  } catch (err) {
-    result = { state: 'unknown', detail: (err && err.message) || '检测失败' };
-  }
-  const secondState = (result && result.state) || 'unknown';
+  const rootHost = String(apex || '').trim().toLowerCase();
+  const rootState = await readCheckState(checkHost, rootHost);
+  const rootNormal = rootState === 'safe';
   return {
     checkSecond: true,
-    discard: secondState === 'blocked',
+    discard: !rootNormal,
+    useRoot: rootNormal,
     secondHost,
     secondState,
-    checkedRoot: false,
+    rootHost,
+    rootState,
+    checkedRoot: true,
   };
 }
 
@@ -356,15 +394,21 @@ async function planSiteReviews({ sites, checkHost }) {
       nextState: 'blocked',
       checkHost,
     });
+    let type = 'block-site';
+    if (review.discard) type = 'discard-domain';
+    else if (review.useRoot) type = 'use-root';
     actions.push({
-      type: review.discard ? 'discard-domain' : 'block-site',
+      type,
       siteId: site.id,
       poolId: site.poolId,
       apex: site.apex,
       state: 'blocked',
       secondHost: review.secondHost,
       secondState: review.secondState,
-      checkedRoot: false,
+      rootHost: review.rootHost,
+      rootState: review.rootState,
+      checkedRoot: review.checkedRoot === true,
+      useRoot: review.useRoot === true,
     });
   }
   return actions;

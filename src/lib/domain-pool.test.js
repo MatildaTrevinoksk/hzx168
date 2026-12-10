@@ -385,6 +385,7 @@ test('site hostnames use a random prefix only and no path suffix', () => {
   assert.equal(site.host, 'aaa.aaa.xxx.com');
   assert.equal(site.url, 'https://aaa.aaa.xxx.com');
   assert.equal(site.url.slice('https://'.length), site.host);
+  assert.equal(site.level, 'third');
   assert.equal(logic.secondLevelOf(site.host, 'xxx.com'), 'aaa.xxx.com');
   assert.equal(logic.secondLevelOf('hu1.h16.xxx.com', 'xxx.com'), 'h16.xxx.com');
 });
@@ -465,31 +466,58 @@ test('preheat gives every 客服 one https unblocked site and reuses a single do
   assert.equal(n, 2);
 });
 
-test('a later third-level block checks the second level and discards when that level is blocked', async () => {
+function blockedSite() {
+  return {
+    id: 5,
+    host: 'hu1.h16.xxx.com',
+    apex: 'xxx.com',
+    poolId: 9,
+    wechatState: 'safe',
+    status: 'active',
+  };
+}
+
+test('third blocked and second blocked keeps the domain when the root is 正常', async () => {
   const calls = [];
   const actions = await logic.planSiteReviews({
-    sites: [{
-      id: 5,
-      host: 'hu1.h16.xxx.com',
-      apex: 'xxx.com',
-      poolId: 9,
-      wechatState: 'safe',
-      status: 'active',
-    }],
+    sites: [blockedSite()],
     checkHost: async (host) => {
       calls.push(host);
-      if (host === 'hu1.h16.xxx.com') return { state: 'blocked' };
-      if (host === 'h16.xxx.com') return { state: 'blocked' };
+      if (host === 'hu1.h16.xxx.com' || host === 'h16.xxx.com') return { state: 'blocked' };
       return { state: 'safe' };
     },
   });
-  assert.deepEqual(calls, ['hu1.h16.xxx.com', 'h16.xxx.com']);
-  assert.equal(calls.includes('xxx.com'), false);
+  assert.deepEqual(calls, ['hu1.h16.xxx.com', 'h16.xxx.com', 'xxx.com']);
   assert.equal(actions.length, 1);
-  assert.equal(actions[0].type, 'discard-domain');
+  assert.equal(actions[0].type, 'use-root');
   assert.equal(actions[0].poolId, 9);
   assert.equal(actions[0].secondHost, 'h16.xxx.com');
-  assert.equal(actions[0].checkedRoot, false);
+  assert.equal(actions[0].checkedRoot, true);
+  assert.equal(actions[0].useRoot, true);
+  assert.equal(actions[0].rootState, 'safe');
+  const built = logic.buildSiteHost('xxx.com', undefined, { level: 'root' });
+  assert.equal(built.host, 'xxx.com');
+  assert.equal(built.url, 'https://xxx.com');
+  assert.equal(built.url.slice('https://'.length), built.host);
+});
+
+test('third blocked and second blocked discards the domain when the root is not 正常', async () => {
+  for (const rootState of ['blocked', 'continue', 'unknown']) {
+    const calls = [];
+    const actions = await logic.planSiteReviews({
+      sites: [blockedSite()],
+      checkHost: async (host) => {
+        calls.push(host);
+        if (host === 'xxx.com') return { state: rootState };
+        return { state: 'blocked' };
+      },
+    });
+    assert.deepEqual(calls, ['hu1.h16.xxx.com', 'h16.xxx.com', 'xxx.com'], rootState);
+    assert.equal(actions[0].type, 'discard-domain', rootState);
+    assert.equal(actions[0].checkedRoot, true, rootState);
+    assert.equal(actions[0].useRoot, false, rootState);
+    assert.equal(actions[0].rootState, rootState);
+  }
 
   const kept = await logic.planSiteReviews({
     sites: [{

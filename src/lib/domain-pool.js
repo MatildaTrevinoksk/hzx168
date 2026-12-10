@@ -511,7 +511,13 @@ function mapAssignable(row) {
     status: row.status,
     usable: row.usable === true,
     wechatState: row.wechat_state || '',
+    admittedLevel: row.admitted_level || '',
   };
+}
+
+function apexDnsProtected(apex) {
+  const host = String(apex || '').trim().toLowerCase().replace(/^www\./, '');
+  return host === 'hzx168.cc' || host === 'hzx188.cc' || host === 'localhost';
 }
 
 function mapSite(row) {
@@ -695,6 +701,7 @@ async function lookupBinding(host) {
         AND p.usable = TRUE
         AND p.status = 'active'
         AND p.wechat_state = 'safe'
+      ORDER BY s.id DESC
       LIMIT 1`,
     [key]
   );
@@ -737,7 +744,7 @@ async function listEnabledAgents() {
 
 async function listAssignableDomains() {
   const { rows } = await pool.query(
-    `SELECT id, apex, zone_id, status, usable, wechat_state
+    `SELECT id, apex, zone_id, status, usable, wechat_state, admitted_level
        FROM domain_pool
       WHERE usable = TRUE AND status = 'active' AND wechat_state = 'safe'
       ORDER BY id`
@@ -776,8 +783,11 @@ async function discardPool(poolId, reason) {
 }
 
 async function createCheckedSite({ agentId, teamId, domain, token, ip }) {
-  for (let i = 0; i < SITE_PREFIX_TRIES; i += 1) {
-    const built = logic.buildSiteHost(domain.apex);
+  const atRoot = domain.admittedLevel === 'root';
+  if (atRoot && apexDnsProtected(domain.apex)) return null;
+  const tries = atRoot ? 1 : SITE_PREFIX_TRIES;
+  for (let i = 0; i < tries; i += 1) {
+    const built = logic.buildSiteHost(domain.apex, undefined, atRoot ? { level: 'root' } : undefined);
     let dns;
     try {
       dns = await cloudflare.upsertAddressRecord({
@@ -835,6 +845,25 @@ async function createCheckedSite({ agentId, teamId, domain, token, ip }) {
       return mapSite({ ...inserted.rows[0], apex: domain.apex });
     } catch (err) {
       if (err && err.code === '23505') {
+        if (atRoot) {
+          const existing = await pool.query(
+            `SELECT * FROM domain_pool_sites WHERE host = $1 AND agent_id = $2`,
+            [built.host, agentId]
+          );
+          if (existing.rows[0]) {
+            await pool.query(
+              `UPDATE domain_pool_sites
+                  SET status = 'active',
+                      wechat_state = 'safe',
+                      wechat_status = '正常',
+                      wechat_checked_at = NOW(),
+                      updated_at = NOW()
+                WHERE id = $1`,
+              [existing.rows[0].id]
+            );
+            return mapSite({ ...existing.rows[0], apex: domain.apex, host: built.host, wechat_state: 'safe', status: 'active' });
+          }
+        }
         await cloudflare.applyCleanup({
           token,
           zoneId: domain.zoneId,
@@ -886,7 +915,7 @@ async function reviewActiveSites() {
           WHERE id = $1`,
         [action.siteId, action.state, logic.wechatStatusText(action.state)]
       );
-    } else if (action.type === 'block-site' || action.type === 'discard-domain') {
+    } else if (action.type === 'block-site' || action.type === 'discard-domain' || action.type === 'use-root') {
       await pool.query(
         `UPDATE domain_pool_sites
             SET status = 'blocked',
@@ -897,7 +926,21 @@ async function reviewActiveSites() {
           WHERE id = $1`,
         [action.siteId]
       );
-      if (action.type === 'discard-domain') await discardPool(action.poolId, '二级已拦截');
+      if (action.type === 'discard-domain') await discardPool(action.poolId, '三级、二级、根域名均未正常');
+      if (action.type === 'use-root') {
+        await pool.query(
+          `UPDATE domain_pool
+              SET admitted_level = 'root',
+                  usable = TRUE,
+                  status = 'active',
+                  wechat_state = 'safe',
+                  wechat_status = '正常',
+                  reject_reason = '',
+                  updated_at = NOW()
+            WHERE id = $1`,
+          [action.poolId]
+        );
+      }
     }
   }
   return actions;
