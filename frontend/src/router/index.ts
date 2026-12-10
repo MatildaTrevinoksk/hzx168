@@ -150,6 +150,12 @@ const router = createRouter({
           meta: { requiresAdmin: true },
         },
         {
+          path: 'wechat-check',
+          name: 'admin-wechat-check',
+          component: () => import('@/views/admin/AdminWechatCheck.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
           path: 'settings',
           name: 'admin-settings',
           component: () => import('@/views/admin/AdminSettings.vue'),

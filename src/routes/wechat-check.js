@@ -8,14 +8,6 @@ const multer = require('multer');
 const { required, requireRole } = require('../middleware/auth');
 const wechatBlock = require('../lib/wechat-block');
 
-const router = express.Router();
-router.use(required, requireRole('user'));
-router.use((req, res, next) => {
-  req.setTimeout(10 * 60 * 1000);
-  res.setTimeout(10 * 60 * 1000);
-  next();
-});
-
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 2 * 1024 * 1024 },
@@ -92,67 +84,85 @@ async function runCheck(text) {
   return wechatBlock.checkDomains(domains, { concurrency: CONCURRENCY });
 }
 
-async function respondCheck(req, res, text) {
-  const out = await runCheck(text);
-  const id = saveJob(req.user.id, out);
-  res.json({
-    code: 0,
-    message: out.message,
-    data: {
-      id,
-      total: out.total,
-      safe: out.safe,
-      continue: out.continue,
-      blocked: out.blocked,
-      stop: out.stop,
-      unknown: out.unknown,
-      message: out.message,
-      items: out.items,
-      download: {
-        csv: `/api/team/wechat-check/${id}/download?format=csv`,
-        txt: `/api/team/wechat-check/${id}/download?format=txt`,
-      },
-    },
-  });
-}
-
-router.post('/', async (req, res) => {
-  try {
-    const body = req.body || {};
-    const text = body.text || (Array.isArray(body.domains) ? body.domains.join('\n') : '');
-    await respondCheck(req, res, text);
-  } catch (e) {
-    res.status(e.status || 400).json({ code: e.status || 400, message: e.message });
-  }
-});
-
-router.post('/upload', (req, res, next) => {
-  upload.single('file')(req, res, (err) => {
-    if (err) return res.status(400).json({ code: 400, message: err.message || '上传失败' });
+function createWechatCheckRouter({ role, downloadBase }) {
+  const router = express.Router();
+  router.use(required, requireRole(role));
+  router.use((req, res, next) => {
+    req.setTimeout(10 * 60 * 1000);
+    res.setTimeout(10 * 60 * 1000);
     next();
   });
-}, async (req, res) => {
-  try {
-    if (!req.file) return res.status(400).json({ code: 400, message: '请上传 txt 文件' });
-    await respondCheck(req, res, req.file.buffer.toString('utf8'));
-  } catch (e) {
-    res.status(e.status || 400).json({ code: e.status || 400, message: e.message });
+
+  async function respondCheck(req, res, text) {
+    const out = await runCheck(text);
+    const id = saveJob(req.user.id, out);
+    res.json({
+      code: 0,
+      message: out.message,
+      data: {
+        id,
+        total: out.total,
+        safe: out.safe,
+        continue: out.continue,
+        blocked: out.blocked,
+        stop: out.stop,
+        unknown: out.unknown,
+        message: out.message,
+        items: out.items,
+        download: {
+          csv: `${downloadBase}/${id}/download?format=csv`,
+          txt: `${downloadBase}/${id}/download?format=txt`,
+        },
+      },
+    });
   }
+
+  router.post('/', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const text = body.text || (Array.isArray(body.domains) ? body.domains.join('\n') : '');
+      await respondCheck(req, res, text);
+    } catch (e) {
+      res.status(e.status || 400).json({ code: e.status || 400, message: e.message });
+    }
+  });
+
+  router.post('/upload', (req, res, next) => {
+    upload.single('file')(req, res, (err) => {
+      if (err) return res.status(400).json({ code: 400, message: err.message || '上传失败' });
+      next();
+    });
+  }, async (req, res) => {
+    try {
+      if (!req.file) return res.status(400).json({ code: 400, message: '请上传 txt 文件' });
+      await respondCheck(req, res, req.file.buffer.toString('utf8'));
+    } catch (e) {
+      res.status(e.status || 400).json({ code: e.status || 400, message: e.message });
+    }
+  });
+
+  router.get('/:id/download', (req, res) => {
+    const job = loadJob(req.user.id, req.params.id);
+    if (!job) return res.status(404).json({ code: 404, message: '检测结果不存在或已过期，请重新检测' });
+    const format = String(req.query.format || 'csv').toLowerCase();
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+    if (format === 'txt') {
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="wechat-check-${stamp}.txt"`);
+      return res.send(toTxt(job.items));
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="wechat-check-${stamp}.csv"`);
+    return res.send(toCsv(job.items));
+  });
+
+  return router;
+}
+
+const teamRouter = createWechatCheckRouter({
+  role: 'user',
+  downloadBase: '/api/team/wechat-check',
 });
 
-router.get('/:id/download', (req, res) => {
-  const job = loadJob(req.user.id, req.params.id);
-  if (!job) return res.status(404).json({ code: 404, message: '检测结果不存在或已过期，请重新检测' });
-  const format = String(req.query.format || 'csv').toLowerCase();
-  const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
-  if (format === 'txt') {
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="wechat-check-${stamp}.txt"`);
-    return res.send(toTxt(job.items));
-  }
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="wechat-check-${stamp}.csv"`);
-  return res.send(toCsv(job.items));
-});
-
-module.exports = router;
+module.exports = teamRouter;
+module.exports.createWechatCheckRouter = createWechatCheckRouter;

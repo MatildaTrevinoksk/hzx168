@@ -127,20 +127,41 @@ function normalizeResult(data: any): WechatCheckResult {
 }
 
 const CHECK_TIMEOUT = 15 * 60 * 1000
+const TEAM_CHECK_BASE = '/team/wechat-check'
+const ADMIN_CHECK_BASE = '/admin/wechat-check'
 
-export async function runWechatCheck(body: { text?: string; domains?: string[] }): Promise<WechatCheckResult> {
-  const { data } = await http.post('/team/wechat-check', body, { timeout: CHECK_TIMEOUT })
+async function postWechatCheck(
+  base: string,
+  body: { text?: string; domains?: string[] },
+): Promise<WechatCheckResult> {
+  const { data } = await http.post(base, body, { timeout: CHECK_TIMEOUT })
   return normalizeResult(unwrap(data) as any)
 }
 
-export async function uploadWechatCheckTxt(file: File): Promise<WechatCheckResult> {
+async function uploadWechatCheckFile(base: string, file: File): Promise<WechatCheckResult> {
   const form = new FormData()
   form.append('file', file)
-  const { data } = await http.post('/team/wechat-check/upload', form, {
+  const { data } = await http.post(`${base}/upload`, form, {
     timeout: CHECK_TIMEOUT,
     headers: { 'Content-Type': 'multipart/form-data' },
   })
   return normalizeResult(unwrap(data) as any)
+}
+
+export async function runWechatCheck(body: { text?: string; domains?: string[] }): Promise<WechatCheckResult> {
+  return postWechatCheck(TEAM_CHECK_BASE, body)
+}
+
+export async function uploadWechatCheckTxt(file: File): Promise<WechatCheckResult> {
+  return uploadWechatCheckFile(TEAM_CHECK_BASE, file)
+}
+
+export async function runAdminWechatCheck(body: { text?: string; domains?: string[] }): Promise<WechatCheckResult> {
+  return postWechatCheck(ADMIN_CHECK_BASE, body)
+}
+
+export async function uploadAdminWechatCheckTxt(file: File): Promise<WechatCheckResult> {
+  return uploadWechatCheckFile(ADMIN_CHECK_BASE, file)
 }
 
 function filenameFromDisposition(header: string | undefined, fallback: string): string {
@@ -157,8 +178,8 @@ function filenameFromDisposition(header: string | undefined, fallback: string): 
   return plain?.[1] || fallback
 }
 
-export async function downloadWechatCheck(id: string | number, format: 'csv' | 'txt'): Promise<void> {
-  const res = await http.get(`/team/wechat-check/${id}/download`, {
+async function downloadWechatCheckFile(base: string, id: string | number, format: 'csv' | 'txt'): Promise<void> {
+  const res = await http.get(`${base}/${id}/download`, {
     params: { format },
     responseType: 'blob',
     timeout: 120000,
@@ -173,6 +194,14 @@ export async function downloadWechatCheck(id: string | number, format: 'csv' | '
   a.click()
   document.body.removeChild(a)
   URL.revokeObjectURL(url)
+}
+
+export function downloadWechatCheck(id: string | number, format: 'csv' | 'txt'): Promise<void> {
+  return downloadWechatCheckFile(TEAM_CHECK_BASE, id, format)
+}
+
+export function downloadAdminWechatCheck(id: string | number, format: 'csv' | 'txt'): Promise<void> {
+  return downloadWechatCheckFile(ADMIN_CHECK_BASE, id, format)
 }
 
 export function saveWechatCheckLocal(items: WechatCheckItem[], format: 'csv' | 'txt'): void {

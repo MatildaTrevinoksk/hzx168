@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/index.js",
     "init-db": "node src/db/init.js",
-    "test": "node --test src/lib/domain-pool.test.js src/lib/open-access.test.js"
+    "test": "node --test src/lib/domain-pool.test.js src/lib/open-access.test.js src/routes/wechat-check.test.js"
   },
   "engines": {
     "node": ">=20"
