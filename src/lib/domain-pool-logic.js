@@ -362,7 +362,8 @@ function siteBuildPlan(domain) {
 }
 
 const CERT_RENEW_MS = 21 * 24 * 60 * 60 * 1000;
-const CERT_RETRY_MS = 10 * 60 * 1000;
+const CERT_RETRY_MS = 2 * 60 * 1000;
+const CERT_PREP_CONCURRENCY = 5;
 
 function domainsNeedingCert(rows, now) {
   const at = now instanceof Date ? now.getTime() : Number(now) || Date.now();
@@ -379,6 +380,48 @@ function domainsNeedingCert(rows, now) {
     if (row.notAfter && Number(row.notAfter) - at < CERT_RENEW_MS) return true;
     return false;
   });
+}
+
+function certCoversHost(certificate, host) {
+  const name = String(host || '').trim().toLowerCase();
+  if (!name) return false;
+  const raw = certificate && (certificate.subjectaltname || certificate.subjectAltName) || '';
+  const names = String(raw).split(',').map((part) => part.trim().replace(/^DNS:/i, '').toLowerCase()).filter(Boolean);
+  return names.some((entry) => {
+    if (entry === name) return true;
+    if (!entry.startsWith('*.')) return false;
+    const suffix = entry.slice(1);
+    if (!name.endsWith(suffix) || name.length <= suffix.length) return false;
+    const head = name.slice(0, name.length - suffix.length);
+    return head.length > 0 && !head.includes('.');
+  });
+}
+
+function rejectHandshakeNginxConf() {
+  return [
+    '# Unknown names must not receive another domain\'s certificate.',
+    'server {',
+    '    listen 443 ssl default_server;',
+    '    server_name _;',
+    '    ssl_reject_handshake on;',
+    '}',
+    '',
+  ].join('\n');
+}
+
+async function mapWithConcurrency(items, limit, fn) {
+  const list = Array.from(items || []);
+  if (!list.length) return;
+  const width = Math.max(1, Math.min(list.length, Number(limit) || 1));
+  let cursor = 0;
+  async function worker() {
+    while (cursor < list.length) {
+      const index = cursor;
+      cursor += 1;
+      await fn(list[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: width }, () => worker()));
 }
 
 function poolNginxConf({ apex, middle, certPath, keyPath, serveRoot } = {}) {
@@ -643,6 +686,10 @@ module.exports = {
   hostCoveredByCert,
   siteBuildPlan,
   domainsNeedingCert,
+  CERT_PREP_CONCURRENCY,
+  certCoversHost,
+  rejectHandshakeNginxConf,
+  mapWithConcurrency,
   poolNginxConf,
   validCheckHost,
   validApex,

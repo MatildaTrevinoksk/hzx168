@@ -25,9 +25,17 @@ function certPaths(apex) {
   };
 }
 
-function probeHttps(host, { timeoutMs = 8000 } = {}) {
+function flattenTxt(records) {
+  return (records || []).map((parts) => {
+    const text = Array.isArray(parts) ? parts.join('') : String(parts);
+    return text.replace(/^"(.*)"$/, '$1');
+  });
+}
+
+function probeHttps(host, { timeoutMs = 8000, connect } = {}) {
   const name = String(host || '').trim().toLowerCase();
   if (!name || logic.protectedApex(name)) return Promise.resolve({ ok: false, error: 'protected' });
+  if (connect) return connect(name);
   return new Promise((resolve) => {
     let done = false;
     const finish = (result) => {
@@ -41,8 +49,10 @@ function probeHttps(host, { timeoutMs = 8000 } = {}) {
       servername: name,
       timeout: timeoutMs,
     }, () => {
-      const authorized = socket.authorized === true;
-      const error = authorized ? '' : String(socket.authorizationError || 'certificate rejected');
+      const cert = socket.getPeerCertificate();
+      const covers = logic.certCoversHost(cert, name);
+      const authorized = socket.authorized === true && covers;
+      const error = authorized ? '' : (covers ? String(socket.authorizationError || 'certificate rejected') : 'certificate name mismatch');
       socket.end();
       finish({ ok: authorized, error });
     });
@@ -54,21 +64,82 @@ function probeHttps(host, { timeoutMs = 8000 } = {}) {
   });
 }
 
-async function waitForTxt(name, value, { timeoutMs = 90000, resolverImpl } = {}) {
-  const resolver = resolverImpl || new dns.Resolver();
-  if (!resolverImpl && typeof resolver.setServers === 'function') {
-    try { resolver.setServers(['1.1.1.1', '8.8.8.8']); } catch (_) { /* use the default resolver */ }
-  }
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
+const NETWORK_DNS = new Set(['ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'ETIMEOUT']);
+
+async function zoneNameServers(name, { resolveNs, resolve4 } = {}) {
+  const nsLookup = resolveNs || ((host) => dns.resolveNs(host));
+  const addressLookup = resolve4 || ((host) => dns.resolve4(host));
+  let zone = String(name || '').replace(/\.$/, '').toLowerCase();
+  while (zone.includes('.')) {
     try {
-      const records = await resolver.resolveTxt(name);
-      const flat = (records || []).map((parts) => (Array.isArray(parts) ? parts.join('') : String(parts)));
-      if (flat.includes(value)) return;
-    } catch (_) { /* not visible yet */ }
-    await new Promise((resolve) => setTimeout(resolve, 3000));
+      const hosts = await nsLookup(zone);
+      const ips = [];
+      for (const host of hosts || []) {
+        try {
+          const found = await addressLookup(String(host).replace(/\.$/, ''));
+          for (const ip of found || []) ips.push(ip);
+        } catch (_) { /* this NS has no A record */ }
+      }
+      if (ips.length) return { zone, servers: ips };
+    } catch (err) {
+      const code = err && err.code;
+      if (code && code !== 'ENOTFOUND' && code !== 'ENODATA' && code !== 'ESERVFAIL' && code !== 'EREFUSED') {
+        /* The long name often has no NS of its own. Keep walking to the zone apex. */
+      }
+    }
+    const dot = zone.indexOf('.');
+    const next = dot === -1 ? '' : zone.slice(dot + 1);
+    if (!next || next === zone) break;
+    zone = next;
   }
-  throw new Error('ACME TXT 记录尚未公开生效：' + name);
+  return { zone: '', servers: [] };
+}
+
+async function queryAuthoritativeTxt(name, servers) {
+  const resolver = new dns.Resolver();
+  resolver.setServers(servers);
+  return resolver.resolveTxt(name);
+}
+
+/**
+ * Public resolvers cache a miss for this zone's SOA minimum, 1800 seconds.
+ * Asking 1.1.1.1 or 8.8.8.8 before the TXT exists hides the record for half
+ * an hour, which is why a 90 second wait expired even after Cloudflare had
+ * stored it. Ask the zone's own nameservers, and never a recursive cache.
+ */
+async function waitForTxt(name, value, options = {}) {
+  const timeoutMs = options.timeoutMs == null ? 60000 : options.timeoutMs;
+  const lookup = options.zoneNameServers || zoneNameServers;
+  const query = options.queryTxt || queryAuthoritativeTxt;
+  const sleep = options.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const deadline = Date.now() + timeoutMs;
+  let networkFailures = 0;
+  while (Date.now() < deadline) {
+    let servers = [];
+    try {
+      const found = await lookup(name);
+      servers = (found && found.servers) || [];
+    } catch (_) {
+      servers = [];
+    }
+    if (servers.length) {
+      try {
+        const records = await query(name, servers);
+        if (flattenTxt(records).includes(value)) return;
+      } catch (err) {
+        if (NETWORK_DNS.has(err && err.code)) {
+          networkFailures += 1;
+          if (networkFailures >= 2) {
+            await sleep(options.propagationMs == null ? 15000 : options.propagationMs);
+            return;
+          }
+        }
+      }
+    }
+    if (Date.now() >= deadline) break;
+    await sleep(2000);
+  }
+  throw new Error('ACME TXT 记录尚未在权威 DNS 生效：' + name);
 }
 
 async function createAccountKey() {
@@ -135,7 +206,7 @@ async function issueCertificate({
   return { apex: String(apex).trim().toLowerCase(), middle, names, fullchain, privkey, notAfter };
 }
 
-async function applyIssuedCert({ apex, middle, fullchain, privkey, serveRoot } = {}) {
+function writeOneCert({ apex, middle, fullchain, privkey, serveRoot } = {}) {
   const root = String(apex || '').trim().toLowerCase();
   if (logic.protectedApex(root) || !logic.certificateNames(root, middle).length) {
     return { ok: false, skipped: true };
@@ -156,9 +227,39 @@ async function applyIssuedCert({ apex, middle, fullchain, privkey, serveRoot } =
   const tmp = paths.nginx + '.tmp';
   fs.writeFileSync(tmp, conf);
   fs.renameSync(tmp, paths.nginx);
+  return { ok: true, nginx: paths.nginx };
+}
+
+function writeRejectServer() {
+  fs.mkdirSync(NGINX_DIR, { recursive: true });
+  const file = path.join(NGINX_DIR, '00-hzx-pool-reject.conf');
+  fs.writeFileSync(file, logic.rejectHandshakeNginxConf());
+  return file;
+}
+
+async function reloadNginx() {
   await run('nginx', ['-t'], { timeout: 30000 });
   await run('systemctl', ['reload', 'nginx'], { timeout: 30000 });
-  return { ok: true, nginx: paths.nginx };
+}
+
+async function applyIssuedCerts(list) {
+  const rejectFile = writeRejectServer();
+  let installed = 0;
+  for (const item of list || []) {
+    const written = writeOneCert(item);
+    if (written && written.ok) installed += 1;
+  }
+  try {
+    await reloadNginx();
+  } catch (err) {
+    if (fs.existsSync(rejectFile)) fs.unlinkSync(rejectFile);
+    throw err;
+  }
+  return { ok: true, installed, rejectFile };
+}
+
+async function applyIssuedCert(item) {
+  return applyIssuedCerts([item]);
 }
 
 module.exports = {
@@ -166,8 +267,11 @@ module.exports = {
   NGINX_DIR,
   certPaths,
   probeHttps,
+  flattenTxt,
+  zoneNameServers,
   createAccountKey,
   waitForTxt,
   issueCertificate,
   applyIssuedCert,
+  applyIssuedCerts,
 };

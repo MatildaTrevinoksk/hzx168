@@ -1002,30 +1002,45 @@ async function preheatOnce() {
 const preparingIds = new Set();
 let prepRunning = false;
 
-async function ensureAcmeAccountKey() {
-  const stored = await getSetting('acme_account_key');
-  if (stored) {
-    const pem = decryptSecret(stored);
-    if (pem) return pem;
+let accountKeyPromise = null;
+
+function ensureAcmeAccountKey() {
+  if (!accountKeyPromise) {
+    accountKeyPromise = (async () => {
+      const stored = await getSetting('acme_account_key');
+      if (stored) {
+        const pem = decryptSecret(stored);
+        if (pem) return pem;
+      }
+      const created = await poolHttps.createAccountKey();
+      await setSetting('acme_account_key', encryptSecret(created));
+      return created;
+    })().catch((err) => {
+      accountKeyPromise = null;
+      throw err;
+    });
   }
-  const created = await poolHttps.createAccountKey();
-  await setSetting('acme_account_key', encryptSecret(created));
-  return created;
+  return accountKeyPromise;
 }
 
 async function markCoveredSites(poolId, apex, middle) {
   const { rows } = await pool.query(
     `SELECT id, host FROM domain_pool_sites
-      WHERE pool_id = $1 AND status = 'active' AND wechat_state = 'safe' AND https_ok = FALSE`,
+      WHERE pool_id = $1 AND status = 'active' AND wechat_state = 'safe'`,
     [poolId]
   );
   for (const row of rows) {
-    if (!logic.hostCoveredByCert(row.host, apex, middle)) continue;
+    if (!logic.hostCoveredByCert(row.host, apex, middle)) {
+      await pool.query(
+        'UPDATE domain_pool_sites SET https_ok = FALSE, updated_at = NOW() WHERE id = $1 AND https_ok = TRUE',
+        [row.id]
+      );
+      continue;
+    }
     const probed = await poolHttps.probeHttps(row.host);
-    if (!probed.ok) continue;
     await pool.query(
-      'UPDATE domain_pool_sites SET https_ok = TRUE, updated_at = NOW() WHERE id = $1',
-      [row.id]
+      'UPDATE domain_pool_sites SET https_ok = $2, updated_at = NOW() WHERE id = $1',
+      [row.id, probed.ok === true]
     );
   }
 }
@@ -1145,7 +1160,7 @@ async function prepareMissingCerts() {
       notAfter: row.https_not_after ? new Date(row.https_not_after).getTime() : 0,
       httpsCheckedAt: row.https_checked_at ? new Date(row.https_checked_at).getTime() : 0,
     })), Date.now());
-    for (const row of needing) await prepareDomainById(row.id);
+    await logic.mapWithConcurrency(needing, logic.CERT_PREP_CONCURRENCY, (row) => prepareDomainById(row.id));
   } finally {
     prepRunning = false;
   }

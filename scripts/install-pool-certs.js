@@ -13,7 +13,9 @@
  *
  * Run it on the visitor machine, from cron or systemd, about once a minute.
  * Port 443 must be open. Port 80 must keep serving the visitor SPA, because
- * the 443 server proxies to 127.0.0.1:80. Do not point this at hzx168.cc.
+ * the 443 server proxies to 127.0.0.1:80. The script also installs a default
+ * 443 server that rejects unknown names, so one domain's certificate is not
+ * presented for every other name. Do not point this at hzx168.cc.
  */
 
 const http = require('http');
@@ -58,12 +60,8 @@ async function main() {
   }
   const body = await fetchJson(base + '/api/internal/pool-certs', token);
   const list = (body && body.data && body.data.list) || [];
-  let installed = 0;
-  for (const item of list) {
-    const result = await poolHttps.applyIssuedCert(item);
-    if (result && result.ok) installed += 1;
-  }
-  console.log('[pool-certs] installed=' + installed + ' offered=' + list.length);
+  const result = await poolHttps.applyIssuedCerts(list);
+  console.log('[pool-certs] installed=' + (result.installed || 0) + ' offered=' + list.length);
 }
 
 main().catch((err) => {
