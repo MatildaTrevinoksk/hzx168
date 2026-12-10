@@ -3,9 +3,9 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as poolApi from '@/api/domain-pool'
 import type { CloudflareZone, DomainPoolItem, DomainPoolSettings } from '@/api/domain-pool'
+import CloudflareTokenCard from '@/views/admin/CloudflareTokenCard.vue'
 
 const settings = ref<DomainPoolSettings | null>(null)
-const token = ref('')
 const visitorIp = ref('')
 const savingSettings = ref(false)
 const zones = ref<CloudflareZone[]>([])
@@ -50,41 +50,9 @@ async function loadPool() {
   }
 }
 
-async function saveToken() {
-  const value = token.value.trim()
-  if (!value) {
-    ElMessage.warning('请先填写 Cloudflare API Token')
-    return
-  }
-  savingSettings.value = true
-  try {
-    settings.value = await poolApi.saveSettings({ token: value })
-    token.value = ''
-    ElMessage.success(settings.value.tokenHint ? `Token 已保存，末四位 ${settings.value.tokenHint}` : 'Token 已保存')
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '保存失败')
-  } finally {
-    savingSettings.value = false
-  }
-}
-
-async function clearToken() {
-  try {
-    await ElMessageBox.confirm('清除后将无法拉取域名或改解析，已入库的域名仍保留。确定清除？', '清除 Token', {
-      type: 'warning',
-    })
-  } catch {
-    return
-  }
-  savingSettings.value = true
-  try {
-    settings.value = await poolApi.saveSettings({ clearToken: true })
-    ElMessage.success('已清除 Token')
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '清除失败')
-  } finally {
-    savingSettings.value = false
-  }
+function onTokenSaved(next: DomainPoolSettings) {
+  settings.value = { ...settings.value, ...next, visitorIp: settings.value?.visitorIp || next.visitorIp }
+  if (!visitorIp.value) visitorIp.value = next.visitorIp || ''
 }
 
 async function saveIp() {
@@ -211,23 +179,16 @@ onMounted(() => {
     <div class="head">
       <h2>域名池</h2>
       <p>
-        保存 Cloudflare API Token 后拉取账号里的域名，勾选导入。系统会把随机三级主机解析到访客前端，且只开 DNS（灰色云朵，关闭代理）。
+        在「设置」里查看、复制或替换 Cloudflare API Token 后，回到这里拉取账号里的域名并勾选导入。解析只开 DNS（灰色云朵，关闭代理）。
         检测地址形如 https://hu3.x5b.example.com/ ，只有结果是「正常」才会成为可用入口。一级团队和客服可以直接使用，不用再单独授权。
       </p>
     </div>
 
+    <CloudflareTokenCard @saved="onTokenSaved" />
+
     <el-card shadow="never" class="card">
-      <h3>Cloudflare 与解析地址</h3>
-      <p class="muted">
-        Token 只存在服务器上。页面只显示末四位
-        <template v-if="settings?.tokenConfigured">，当前{{ settings.tokenHint ? ` ${settings.tokenHint}` : '已配置' }}。</template>
-        <template v-else>，当前未配置。</template>
-      </p>
-      <div class="form-row">
-        <el-input v-model="token" show-password clearable placeholder="粘贴 Cloudflare API Token" />
-        <el-button type="primary" :loading="savingSettings" @click="saveToken">保存 Token</el-button>
-        <el-button :disabled="!settings?.tokenConfigured || savingSettings" @click="clearToken">清除</el-button>
-      </div>
+      <h3>解析地址</h3>
+      <p class="muted">访客前端 IP。Token 与这里用的是同一份服务器设置。</p>
       <div class="form-row">
         <el-input v-model="visitorIp" placeholder="访客前端 IP，默认 191.124.5.95" />
         <el-button type="primary" plain :loading="savingSettings" @click="saveIp">保存 IP</el-button>

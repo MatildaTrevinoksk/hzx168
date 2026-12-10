@@ -8,6 +8,9 @@ const logic = require('./domain-pool-logic');
 const TOKEN = 'cf-token-secret-value';
 const IP = '191.124.5.95';
 
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'domain-pool-test-secret';
+process.env.WECHAT_COPY_DETECT_URL = process.env.WECHAT_COPY_DETECT_URL || 'https://detect.example/check';
+
 function jsonResponse(status, body) {
   return {
     ok: status >= 200 && status < 300,
@@ -15,6 +18,21 @@ function jsonResponse(status, body) {
     text: async () => JSON.stringify(body),
   };
 }
+
+test('cloudflare token is encrypted at rest and the admin view returns the full value', () => {
+  process.env.JWT_SECRET = process.env.JWT_SECRET || 'domain-pool-test-secret';
+  const domainPool = require('./domain-pool');
+  const plain = 'cf-live-token-abcdef123456';
+  const stored = domainPool.encryptSecret(plain);
+  assert.notEqual(stored, plain);
+  assert.equal(stored.includes(plain), false);
+  assert.equal(domainPool.decryptSecret(stored), plain);
+  const view = domainPool.presentAdminToken(domainPool.decryptSecret(stored));
+  assert.equal(view.token, plain);
+  assert.equal(view.tokenConfigured, true);
+  assert.equal(domainPool.presentAdminToken('').token, '');
+  assert.equal(domainPool.presentAdminToken('').tokenConfigured, false);
+});
 
 test('zone list follows Cloudflare pages and does not echo the token', async () => {
   const seen = [];

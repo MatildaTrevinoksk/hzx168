@@ -2,7 +2,9 @@ import { http, unwrap } from '@/api/http'
 
 export interface DomainPoolSettings {
   tokenConfigured: boolean
+  token: string
   tokenHint: string
+  tokenUnreadable?: boolean
   visitorIp: string
   visitorIpSource: 'setting' | 'env' | 'default'
   dnsUpdated?: number

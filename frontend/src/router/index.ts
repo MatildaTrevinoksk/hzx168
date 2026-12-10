@@ -152,6 +152,12 @@ const router = createRouter({
           meta: { requiresAdmin: true },
         },
         {
+          path: 'settings',
+          name: 'admin-settings',
+          component: () => import('@/views/admin/AdminSettings.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
           path: 'domain-shop',
           redirect: `${ADMIN_PATH}/users`,
         },

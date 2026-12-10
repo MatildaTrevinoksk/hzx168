@@ -59,6 +59,16 @@ function tokenHint(token) {
   return value.slice(-4);
 }
 
+/** Admin settings view. The stored value stays encrypted; this is the decrypted token. */
+function presentAdminToken(token) {
+  const value = String(token || '');
+  return {
+    token: value,
+    tokenConfigured: value.length > 0,
+    tokenHint: tokenHint(value),
+  };
+}
+
 async function getSetting(key) {
   const { rows } = await pool.query('SELECT value FROM system_settings WHERE key = $1', [key]);
   return rows[0] ? rows[0].value : '';
@@ -94,20 +104,18 @@ async function getVisitorIp() {
 }
 
 async function publicSettings() {
-  let hint = '';
-  let configured = false;
+  let revealed = presentAdminToken('');
+  let tokenUnreadable = false;
   try {
-    const token = await readToken();
-    configured = !!token;
-    hint = tokenHint(token);
+    revealed = presentAdminToken(await readToken());
   } catch (_) {
-    configured = true;
-    hint = '';
+    revealed = { token: '', tokenConfigured: true, tokenHint: '' };
+    tokenUnreadable = true;
   }
   const visitor = await getVisitorIp();
   return {
-    tokenConfigured: configured,
-    tokenHint: hint,
+    ...revealed,
+    tokenUnreadable,
     visitorIp: visitor.ip,
     visitorIpSource: visitor.source,
   };
@@ -758,6 +766,9 @@ async function listUsableHosts() {
 module.exports = {
   validIpv4,
   tokenHint,
+  presentAdminToken,
+  encryptSecret,
+  decryptSecret,
   publicSettings,
   saveSettings,
   getVisitorIp,
