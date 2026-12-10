@@ -176,6 +176,34 @@ test('TXT visibility uses the zone nameservers and does not ask a public recursi
   assert.equal(queries.some((item) => item.servers.includes('1.1.1.1') || item.servers.includes('8.8.8.8')), false);
 });
 
+test('an already-built host gets an exact HTTP-01 certificate, not a wildcard', () => {
+  const hosts = [
+    'bjt.wmo.chcn-milansport.com',
+    'mu8.8gf.chcn-fanyasports.com',
+    'qap.jer.app-bggame.com',
+    'dg5.zgn.app-fanya.com',
+    '9u7.j69.app-jiangnanapp.com',
+    '4x0.vlk.chcn-milansports.com',
+  ];
+  for (const host of hosts) {
+    const args = logic.http01CertbotArgs(host);
+    assert.deepEqual(args.slice(0, 6), ['certonly', '--webroot', '-w', '/var/www/acme', '-d', host]);
+    assert.equal(args.includes('--dns-cloudflare'), false);
+    assert.equal(args.some((part) => String(part).includes('*')), false);
+    const conf = logic.exactHostNginxConf({
+      host,
+      certPath: '/etc/letsencrypt/live/' + host + '/fullchain.pem',
+      keyPath: '/etc/letsencrypt/live/' + host + '/privkey.pem',
+    });
+    assert.match(conf, new RegExp('server_name ' + host.replace(/\./g, '\\.') + ';'));
+    assert.equal(conf.includes('default_server'), false);
+    assert.equal(conf.includes('*.wmo'), false);
+  }
+  assert.deepEqual(logic.http01CertbotArgs('hzx168.cc'), []);
+  assert.deepEqual(logic.http01CertbotArgs('www.hzx168.cc'), []);
+  assert.equal(logic.rejectHandshakeNginxConf().includes('ssl_reject_handshake on'), true);
+});
+
 test('certificate preparation runs more than one domain at a time', async () => {
   let active = 0;
   let maxActive = 0;

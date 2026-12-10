@@ -646,7 +646,6 @@ async function hostForAgent(agentId) {
         AND p.usable = TRUE
         AND p.status = 'active'
         AND p.wechat_state = 'safe'
-        AND p.https_ready = TRUE
       ORDER BY s.id DESC
       LIMIT 1`,
     [agentId]
@@ -678,7 +677,6 @@ async function hostsForAgents(agents) {
         AND p.usable = TRUE
         AND p.status = 'active'
         AND p.wechat_state = 'safe'
-        AND p.https_ready = TRUE
       ORDER BY s.id`,
     [ids]
   );
@@ -711,7 +709,6 @@ async function lookupBinding(host) {
         AND p.usable = TRUE
         AND p.status = 'active'
         AND p.wechat_state = 'safe'
-        AND p.https_ready = TRUE
       ORDER BY s.id DESC
       LIMIT 1`,
     [key]
@@ -737,7 +734,7 @@ async function listUsableHosts() {
      SELECT s.host FROM domain_pool_sites s
        JOIN domain_pool p ON p.id = s.pool_id
       WHERE s.status = 'active' AND s.wechat_state = 'safe' AND s.https_ok = TRUE AND s.host <> ''
-        AND p.usable = TRUE AND p.status = 'active' AND p.https_ready = TRUE`
+        AND p.usable = TRUE AND p.status = 'active'`
   );
   return rows.map((row) => row.host);
 }
@@ -1190,6 +1187,33 @@ async function refreshHttpsReady() {
     }
     if (probed.ok) await markCoveredSites(row.id, row.apex, row.cert_middle);
   }
+  await refreshBuiltHostTls();
+}
+
+async function listBuiltHosts() {
+  const { rows } = await pool.query(
+    `SELECT DISTINCT lower(host) AS host
+       FROM domain_pool_sites
+      WHERE host <> '' AND status <> 'discarded'
+      ORDER BY 1`
+  );
+  return rows.map((row) => row.host).filter((host) => logic.http01HostAllowed(host));
+}
+
+async function refreshBuiltHostTls() {
+  const { rows } = await pool.query(
+    `SELECT s.id, s.host
+       FROM domain_pool_sites s
+      WHERE s.host <> '' AND s.status = 'active' AND s.wechat_state = 'safe'`
+  );
+  for (const row of rows) {
+    if (!logic.http01HostAllowed(row.host)) continue;
+    const probed = await poolHttps.probeHttps(row.host);
+    await pool.query(
+      'UPDATE domain_pool_sites SET https_ok = $2, updated_at = NOW() WHERE id = $1',
+      [row.id, probed.ok === true]
+    );
+  }
 }
 
 async function listIssuedCerts() {
@@ -1279,6 +1303,7 @@ module.exports = {
   lookupBinding,
   listUsableHosts,
   listIssuedCerts,
+  listBuiltHosts,
   startMaintenance,
 };
 

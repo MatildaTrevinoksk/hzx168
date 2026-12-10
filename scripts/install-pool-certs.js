@@ -3,9 +3,11 @@
 /**
  * Install pool certificates on the visitor frontend (191.124.5.95).
  *
- * The API issues the certificate when a domain is stored. This script does not
- * apply for a new certificate. It downloads certificates that are already
- * issued and installs nginx listen 443 for them.
+ * Already-built sites get an exact certificate with certbot HTTP-01 webroot,
+ * the same method as the old hzx168 sites: certonly --webroot -w /var/www/acme
+ * -d {hostname}. That runs here, on the visitor, because port 80 serves the
+ * challenge from /var/www/acme. Wildcard DNS-01 certificates are only installed
+ * from what the API has already issued; this script does not create TXT records.
  *
  *   POOL_CERT_SYNC_URL=https://hzx188.cc \
  *   POOL_CERT_SYNC_TOKEN=... \
@@ -59,9 +61,30 @@ async function main() {
     throw new Error('需要 POOL_CERT_SYNC_URL 和至少 16 位的 POOL_CERT_SYNC_TOKEN');
   }
   const body = await fetchJson(base + '/api/internal/pool-certs', token);
-  const list = (body && body.data && body.data.list) || [];
-  const result = await poolHttps.applyIssuedCerts(list);
-  console.log('[pool-certs] installed=' + (result.installed || 0) + ' offered=' + list.length);
+  const data = (body && body.data) || {};
+  const list = data.list || [];
+  const builtHosts = data.builtHosts || [];
+  const result = await poolHttps.applyIssuedCerts(list, { reload: false });
+  let exact = 0;
+  for (const host of builtHosts) {
+    try {
+      const issued = await poolHttps.issueHttp01(host, {
+        webroot: process.env.POOL_ACME_WEBROOT || '/var/www/acme',
+        email: process.env.POOL_ACME_EMAIL || 'admin@hzx188.cc',
+      });
+      if (!issued.ok) continue;
+      const written = poolHttps.writeExactHostConf(issued);
+      if (written && written.ok) exact += 1;
+    } catch (err) {
+      console.error('[pool-certs] http-01', host, err && err.message);
+    }
+  }
+  await poolHttps.reloadNginx();
+  console.log(
+    '[pool-certs] wildcard=' + (result.installed || 0)
+    + ' exact=' + exact
+    + ' built=' + builtHosts.length
+  );
 }
 
 main().catch((err) => {

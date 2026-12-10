@@ -23,7 +23,8 @@ router.get('/', async (req, res) => {
   }
   try {
     const list = await domainPool.listIssuedCerts();
-    res.json({ code: 0, data: { list } });
+    const builtHosts = await domainPool.listBuiltHosts();
+    res.json({ code: 0, data: { list, builtHosts } });
   } catch (err) {
     console.error('[pool-certs]', err && err.message);
     res.status(500).json({ code: 500, message: '读取证书失败' });

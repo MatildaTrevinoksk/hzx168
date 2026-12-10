@@ -242,20 +242,48 @@ async function reloadNginx() {
   await run('systemctl', ['reload', 'nginx'], { timeout: 30000 });
 }
 
-async function applyIssuedCerts(list) {
+async function applyIssuedCerts(list, { reload = true } = {}) {
   const rejectFile = writeRejectServer();
   let installed = 0;
   for (const item of list || []) {
     const written = writeOneCert(item);
     if (written && written.ok) installed += 1;
   }
-  try {
-    await reloadNginx();
-  } catch (err) {
-    if (fs.existsSync(rejectFile)) fs.unlinkSync(rejectFile);
-    throw err;
+  if (reload) {
+    try {
+      await reloadNginx();
+    } catch (err) {
+      if (fs.existsSync(rejectFile)) fs.unlinkSync(rejectFile);
+      throw err;
+    }
   }
   return { ok: true, installed, rejectFile };
+}
+
+async function issueHttp01(host, { webroot, email, runImpl } = {}) {
+  const args = logic.http01CertbotArgs(host, { webroot, email });
+  if (!args.length) return { ok: false, skipped: true, host: String(host || '') };
+  const exec = runImpl || run;
+  await exec('certbot', args, { timeout: 180000 });
+  const name = String(host).trim().toLowerCase();
+  return {
+    ok: true,
+    host: name,
+    certPath: '/etc/letsencrypt/live/' + name + '/fullchain.pem',
+    keyPath: '/etc/letsencrypt/live/' + name + '/privkey.pem',
+  };
+}
+
+function writeExactHostConf({ host, certPath, keyPath } = {}) {
+  const name = String(host || '').trim().toLowerCase();
+  const conf = logic.exactHostNginxConf({ host: name, certPath, keyPath });
+  if (!conf) return { ok: false, skipped: true };
+  fs.mkdirSync(NGINX_DIR, { recursive: true });
+  const file = path.join(NGINX_DIR, 'hzx-pool-host-' + name + '.conf');
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, conf);
+  fs.renameSync(tmp, file);
+  return { ok: true, nginx: file };
 }
 
 async function applyIssuedCert(item) {
@@ -274,4 +302,7 @@ module.exports = {
   issueCertificate,
   applyIssuedCert,
   applyIssuedCerts,
+  issueHttp01,
+  writeExactHostConf,
+  reloadNginx,
 };

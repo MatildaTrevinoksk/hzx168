@@ -397,6 +397,57 @@ function certCoversHost(certificate, host) {
   });
 }
 
+function http01HostAllowed(host) {
+  const name = String(host || '').trim().toLowerCase().replace(/\.$/, '');
+  if (!name || name.includes('*') || name.includes('/') || /\s/.test(name)) return false;
+  if (name === 'hzx168.cc' || name.endsWith('.hzx168.cc')) return false;
+  if (name === 'hzx188.cc' || name.endsWith('.hzx188.cc')) return false;
+  if (name === 'localhost' || name.endsWith('.localhost')) return false;
+  return /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(name);
+}
+
+function http01CertbotArgs(host, { webroot = '/var/www/acme', email = 'admin@hzx188.cc' } = {}) {
+  const name = String(host || '').trim().toLowerCase();
+  if (!http01HostAllowed(name)) return [];
+  return [
+    'certonly',
+    '--webroot',
+    '-w', webroot,
+    '-d', name,
+    '--non-interactive',
+    '--agree-tos',
+    '--keep-until-expiring',
+    '-m', email,
+  ];
+}
+
+function exactHostNginxConf({ host, certPath, keyPath } = {}) {
+  const name = String(host || '').trim().toLowerCase();
+  const cert = String(certPath || '');
+  const key = String(keyPath || '');
+  if (!http01HostAllowed(name) || !cert || !key || cert.includes('\n') || key.includes('\n')) return '';
+  return [
+    'server {',
+    '    listen 443 ssl http2;',
+    '    server_name ' + name + ';',
+    '    ssl_certificate     ' + cert + ';',
+    '    ssl_certificate_key ' + key + ';',
+    '    ssl_protocols TLSv1.2 TLSv1.3;',
+    '',
+    '    location / {',
+    '        proxy_pass http://127.0.0.1:80;',
+    '        proxy_set_header Host $host;',
+    '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;',
+    '        proxy_set_header X-Forwarded-Proto https;',
+    '        proxy_http_version 1.1;',
+    '        proxy_set_header Upgrade $http_upgrade;',
+    '        proxy_set_header Connection "upgrade";',
+    '    }',
+    '}',
+    '',
+  ].join('\n');
+}
+
 function rejectHandshakeNginxConf() {
   return [
     '# Unknown names must not receive another domain\'s certificate.',
@@ -688,6 +739,9 @@ module.exports = {
   domainsNeedingCert,
   CERT_PREP_CONCURRENCY,
   certCoversHost,
+  http01HostAllowed,
+  http01CertbotArgs,
+  exactHostNginxConf,
   rejectHandshakeNginxConf,
   mapWithConcurrency,
   poolNginxConf,
