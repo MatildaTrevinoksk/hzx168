@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as poolApi from '@/api/domain-pool'
 import type { CloudflareZone, DomainPoolItem, DomainPoolSettings } from '@/api/domain-pool'
-import CloudflareTokenCard from '@/views/admin/CloudflareTokenCard.vue'
+import { ADMIN_PATH } from '@/config'
 
 const settings = ref<DomainPoolSettings | null>(null)
 const visitorIp = ref('')
@@ -20,6 +20,7 @@ const recheckingId = ref(0)
 
 const selectedZoneCount = computed(() => zoneSelection.value.length)
 const selectedPoolCount = computed(() => poolSelection.value.length)
+const tokenMissing = computed(() => settings.value != null && !settings.value.token)
 
 function tagType(row: DomainPoolItem) {
   if (row.usable) return 'success'
@@ -48,11 +49,6 @@ async function loadPool() {
   } finally {
     loadingPool.value = false
   }
-}
-
-function onTokenSaved(next: DomainPoolSettings) {
-  settings.value = { ...settings.value, ...next, visitorIp: settings.value?.visitorIp || next.visitorIp }
-  if (!visitorIp.value) visitorIp.value = next.visitorIp || ''
 }
 
 async function saveIp() {
@@ -179,16 +175,20 @@ onMounted(() => {
     <div class="head">
       <h2>域名池</h2>
       <p>
-        在「设置」里查看、复制或替换 Cloudflare API Token 后，回到这里拉取账号里的域名并勾选导入。解析只开 DNS（灰色云朵，关闭代理）。
+        勾选 Cloudflare 账号里的域名并导入。系统把随机三级主机解析到访客前端，且只开 DNS（灰色云朵，关闭代理）。
         检测地址形如 https://hu3.x5b.example.com/ ，只有结果是「正常」才会成为可用入口。一级团队和客服可以直接使用，不用再单独授权。
       </p>
     </div>
 
-    <CloudflareTokenCard @saved="onTokenSaved" />
+    <el-alert v-if="tokenMissing" type="warning" :closable="false" class="banner">
+      请先到
+      <RouterLink :to="`${ADMIN_PATH}/settings`">设置</RouterLink>
+      保存 Cloudflare API Token，再回来拉取域名。
+    </el-alert>
 
     <el-card shadow="never" class="card">
       <h3>解析地址</h3>
-      <p class="muted">访客前端 IP。Token 与这里用的是同一份服务器设置。</p>
+      <p class="muted">导入后的三级主机指向这个访客前端 IP。</p>
       <div class="form-row">
         <el-input v-model="visitorIp" placeholder="访客前端 IP，默认 191.124.5.95" />
         <el-button type="primary" plain :loading="savingSettings" @click="saveIp">保存 IP</el-button>
@@ -275,8 +275,13 @@ onMounted(() => {
   margin: 0 auto;
 }
 
-.head {
+.head,
+.banner {
   margin-bottom: 16px;
+}
+
+.banner :deep(a) {
+  color: var(--hz-primary-deep, #0b6e64);
 }
 
 h2 {
