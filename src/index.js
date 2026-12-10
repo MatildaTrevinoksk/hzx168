@@ -44,7 +44,15 @@ app.use('/api/portal', portalPublicRoutes);
 const sites = require('./routes/sites');
 app.use('/api/team/sites', sites.teamRouter);
 app.use('/api/admin/sites', sites.adminRouter);
-app.use('/api/team/wechat-check', require('./routes/wechat-check'));
+const wechatCheckRoutes = require('./routes/wechat-check');
+app.use('/api/team/wechat-check', wechatCheckRoutes);
+app.use(
+  '/api/admin/wechat-check',
+  wechatCheckRoutes.createWechatCheckRouter({
+    role: 'super_admin',
+    downloadBase: '/api/admin/wechat-check',
+  })
+);
 
 app.use((req, res) => {
   res.status(404).json({ code: 404, message: '接口不存在' });
