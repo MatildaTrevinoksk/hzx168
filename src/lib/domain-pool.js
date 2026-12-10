@@ -5,6 +5,7 @@ const { pool } = require('../db/pool');
 const cloudflare = require('./cloudflare');
 const wechatBlock = require('./wechat-block');
 const logic = require('./domain-pool-logic');
+const poolHttps = require('./pool-https');
 
 const SETTING_TOKEN = 'cloudflare_api_token';
 const SETTING_IP = 'visitor_frontend_ip';
@@ -179,6 +180,11 @@ function publicRow(row, binding) {
     dnsDetail: row.dns_detail || '',
     dnsTargetIp: row.dns_target_ip || '',
     rejectReason: row.reject_reason || '',
+    admittedLevel: row.admitted_level || '',
+    certMiddle: row.cert_middle || '',
+    httpsReady: row.https_ready === true,
+    httpsStatus: row.https_status || '',
+    httpsError: row.https_error || '',
     boundTeamId: bound.team_id || null,
     boundAgentId: bound.agent_id || null,
     boundTeamUsername: bound.team_username || '',
@@ -207,12 +213,18 @@ async function listPool() {
 async function saveAdmission({ apex, zoneId, ip, admission }) {
   const usable = admission.usable === true && admission.wechatState === 'safe';
   const status = usable ? 'active' : admission.status;
+  const admittedLevel = usable ? (admission.admittedLevel || '') : '';
+  const keepDns = usable && admittedLevel !== 'root';
+  let dnsStatus = 'failed';
+  if (usable && admittedLevel === 'root') dnsStatus = 'skipped';
+  else if (usable) dnsStatus = 'ok';
+  else if (admission.dnsOk) dnsStatus = 'removed';
   const params = [
     apex,
     zoneId,
-    admission.probe || '',
-    admission.middle || '',
-    admission.checkHost || '',
+    keepDns ? (admission.probe || '') : '',
+    keepDns ? (admission.middle || '') : '',
+    keepDns ? (admission.checkHost || '') : '',
     status,
     usable,
     admission.wechatState || '',
@@ -220,23 +232,26 @@ async function saveAdmission({ apex, zoneId, ip, admission }) {
     String(admission.detail || '').slice(0, 500),
     String(admission.copy || '').slice(0, 200),
     admission.attemptCount || 0,
-    usable ? 'ok' : (admission.dnsOk ? 'removed' : 'failed'),
+    dnsStatus,
     String(admission.detail || '').slice(0, 500),
     ip,
-    usable ? (admission.dnsRecordId || '') : '',
-    usable ? !!admission.dnsCreated : false,
-    usable && admission.dnsPrev ? JSON.stringify(admission.dnsPrev) : null,
+    keepDns ? (admission.dnsRecordId || '') : '',
+    keepDns ? !!admission.dnsCreated : false,
+    keepDns && admission.dnsPrev ? JSON.stringify(admission.dnsPrev) : null,
     usable ? '' : (admission.rejectReason || ''),
+    admittedLevel,
   ];
   const { rows } = await pool.query(
     `INSERT INTO domain_pool (
         apex, zone_id, probe_label, middle_label, check_host,
         status, usable, wechat_state, wechat_status, wechat_detail, wechat_copy, wechat_checked_at,
-        attempt_count, dns_status, dns_detail, dns_target_ip, dns_record_id, dns_created, dns_prev, reject_reason
+        attempt_count, dns_status, dns_detail, dns_target_ip, dns_record_id, dns_created, dns_prev, reject_reason,
+        admitted_level
       ) VALUES (
         $1, $2, $3, $4, $5,
         $6, $7, $8, $9, $10, $11, NOW(),
-        $12, $13, $14, $15, $16, $17, $18::jsonb, $19
+        $12, $13, $14, $15, $16, $17, $18::jsonb, $19,
+        $20
       )
       ON CONFLICT (apex) DO UPDATE SET
         zone_id = EXCLUDED.zone_id,
@@ -258,6 +273,7 @@ async function saveAdmission({ apex, zoneId, ip, admission }) {
         dns_created = EXCLUDED.dns_created,
         dns_prev = EXCLUDED.dns_prev,
         reject_reason = EXCLUDED.reject_reason,
+        admitted_level = EXCLUDED.admitted_level,
         updated_at = NOW()
       RETURNING *`,
     params
@@ -286,14 +302,6 @@ async function importZone({ id, name, token, ip, checkHost } = {}) {
   }
   const existing = await pool.query('SELECT * FROM domain_pool WHERE apex = $1', [apex]);
   const prev = existing.rows[0];
-  const pinned = prev && logic.validCheckHost(prev.check_host, apex)
-    ? {
-      host: prev.check_host,
-      probe: prev.probe_label,
-      middle: prev.middle_label,
-      createdByUs: !!prev.dns_created,
-    }
-    : null;
   let admission;
   try {
     admission = await logic.admitDomain({
@@ -302,8 +310,6 @@ async function importZone({ id, name, token, ip, checkHost } = {}) {
       ip,
       cf: cfFor(token),
       checkHost: checkHost || ((host) => wechatBlock.checkHost(host)),
-      attempts: process.env.DOMAIN_POOL_CHECK_ATTEMPTS,
-      pinned,
     });
   } catch (err) {
     return { ok: false, apex, message: cloudflare.redact((err && err.message) || '导入失败', token) };
@@ -323,6 +329,20 @@ async function importZone({ id, name, token, ip, checkHost } = {}) {
     }
     return { ok: false, apex, message: '入库失败，请重试' };
   }
+  if (
+    prev
+    && prev.dns_created
+    && prev.dns_record_id
+    && prev.dns_record_id !== (admission.dnsRecordId || '')
+  ) {
+    await cloudflare.applyCleanup({
+      token,
+      zoneId,
+      plan: 'delete',
+      recordId: prev.dns_record_id,
+    }).catch(() => {});
+  }
+  if (saved && saved.usable) scheduleCertPrep(saved.id);
   return { ok: true, apex, item: publicRow(saved) };
 }
 
@@ -425,7 +445,15 @@ async function applyVisitorIp(ip) {
       WHERE usable = TRUE AND status = 'active' AND zone_id <> '' AND check_host <> ''
       ORDER BY id`
   );
-  if (!rows.length) return { updated: 0, failed: [] };
+  const sites = await pool.query(
+    `SELECT s.id, s.host, s.dns_record_id, p.zone_id, p.apex
+       FROM domain_pool_sites s
+       JOIN domain_pool p ON p.id = s.pool_id
+      WHERE s.status = 'active' AND s.host <> '' AND p.zone_id <> ''
+        AND p.usable = TRUE AND p.status = 'active'
+      ORDER BY s.id`
+  );
+  if (!rows.length && !sites.rows.length) return { updated: 0, failed: [] };
   const token = await readToken();
   let updated = 0;
   const failed = [];
@@ -453,125 +481,117 @@ async function applyVisitorIp(ip) {
       failed.push({ apex: row.apex, message: cloudflare.redact((err && err.message) || '更新解析失败', token) });
     }
   }
+  for (const row of sites.rows) {
+    try {
+      const dns = await cloudflare.upsertAddressRecord({
+        token,
+        zoneId: row.zone_id,
+        name: row.host,
+        content: ip,
+      });
+      await pool.query(
+        `UPDATE domain_pool_sites
+            SET dns_record_id = $1,
+                dns_created = dns_created OR $2,
+                dns_prev = COALESCE(dns_prev, $3::jsonb),
+                updated_at = NOW()
+          WHERE id = $4`,
+        [dns.id || row.dns_record_id, !!dns.created, dns.prev ? JSON.stringify(dns.prev) : null, row.id]
+      );
+      updated += 1;
+    } catch (err) {
+      failed.push({ apex: row.apex, message: cloudflare.redact((err && err.message) || '更新解析失败', token) });
+    }
+  }
   return { updated, failed };
 }
 
-async function ensureDefaultsOnce(teamId) {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const agents = await client.query(
-      `SELECT id FROM agents WHERE team_id = $1 AND status = 'enabled' ORDER BY id`,
-      [teamId]
-    );
-    const legacy = await client.query(
-      `SELECT agent_id FROM team_domains WHERE team_id = $1 AND agent_id IS NOT NULL`,
-      [teamId]
-    );
-    const legacySet = new Set(legacy.rows.map((row) => row.agent_id));
-    const opt = await client.query('SELECT agent_id FROM domain_pool_opt_outs WHERE team_id = $1', [teamId]);
-    let teamOpt = false;
-    const agentOpt = new Set();
-    for (const row of opt.rows) {
-      if (row.agent_id == null) teamOpt = true;
-      else agentOpt.add(row.agent_id);
-    }
-    const held = await client.query('SELECT agent_id FROM domain_pool_bindings WHERE team_id = $1', [teamId]);
-    let teamHeld = false;
-    const agentHeld = new Set();
-    for (const row of held.rows) {
-      if (row.agent_id == null) teamHeld = true;
-      else agentHeld.add(row.agent_id);
-    }
-    const needTeam = !teamOpt && !teamHeld;
-    const needAgents = agents.rows
-      .map((row) => row.id)
-      .filter((id) => !legacySet.has(id) && !agentOpt.has(id) && !agentHeld.has(id));
-    if (!needTeam && !needAgents.length) {
-      await client.query('COMMIT');
-      return;
-    }
-    const free = await client.query(
-      `SELECT p.id, p.check_host
-         FROM domain_pool p
-        WHERE p.usable = TRUE AND p.status = 'active' AND p.check_host <> '' AND p.wechat_state = 'safe'
-          AND NOT EXISTS (SELECT 1 FROM domain_pool_bindings b WHERE b.pool_id = p.id)
-        ORDER BY p.id
-        FOR UPDATE SKIP LOCKED`
-    );
-    let cursor = 0;
-    if (needTeam && free.rows[cursor]) {
-      const slot = free.rows[cursor];
-      cursor += 1;
-      await client.query(
-        `INSERT INTO domain_pool_bindings (pool_id, team_id, agent_id, host) VALUES ($1, $2, NULL, $3)`,
-        [slot.id, teamId, slot.check_host]
-      );
-    }
-    for (const agentId of needAgents) {
-      const slot = free.rows[cursor];
-      if (!slot) break;
-      cursor += 1;
-      await client.query(
-        `INSERT INTO domain_pool_bindings (pool_id, team_id, agent_id, host) VALUES ($1, $2, $3, $4)`,
-        [slot.id, teamId, agentId, slot.check_host]
-      );
-    }
-    await client.query('COMMIT');
-  } catch (err) {
-    try { await client.query('ROLLBACK'); } catch (_) { /* ignore */ }
-    throw err;
-  } finally {
-    client.release();
-  }
+const RR_KEY = 'domain_pool_rr_cursor';
+const SITE_PREFIX_TRIES = 3;
+
+function mapAssignable(row) {
+  return {
+    id: row.id,
+    apex: row.apex,
+    zoneId: row.zone_id,
+    status: row.status,
+    usable: row.usable === true,
+    wechatState: row.wechat_state || '',
+    admittedLevel: row.admitted_level || '',
+    httpsReady: row.https_ready === true,
+    certMiddle: row.cert_middle || '',
+  };
 }
 
-async function ensureDefaults(teamId) {
-  const id = Number(teamId);
-  if (!Number.isInteger(id)) return;
-  for (let i = 0; i < 2; i += 1) {
-    try {
-      await ensureDefaultsOnce(id);
-      return;
-    } catch (err) {
-      if (err && err.code === '23505' && i === 0) continue;
-      if (err && err.code === '23505') return;
-      throw err;
-    }
-  }
+function mapSite(row) {
+  const host = String(row.host || '').trim().toLowerCase();
+  return {
+    id: row.id,
+    poolId: row.pool_id,
+    agentId: row.agent_id,
+    teamId: row.team_id,
+    apex: row.apex || '',
+    host,
+    url: host ? 'https://' + host : '',
+    wechatState: row.wechat_state || '',
+    status: row.status || '',
+    httpsOk: row.https_ok === true,
+  };
+}
+
+async function ensureDefaults() {
+  // Usable pool domains stay shared. A minute preheat builds each 客服 a site.
 }
 
 async function listForTeam(teamId) {
-  await ensureDefaults(teamId);
-  const { rows } = await pool.query(
-    `SELECT p.apex, p.check_host, b.agent_id, b.team_id,
-            a.name AS agent_name, a.username AS agent_username, a.chat_slug
-       FROM domain_pool p
-       LEFT JOIN domain_pool_bindings b ON b.pool_id = p.id AND b.team_id = $1
-       LEFT JOIN agents a ON a.id = b.agent_id
-      WHERE p.usable = TRUE AND p.status = 'active' AND p.wechat_state = 'safe'
-        AND NOT EXISTS (
-          SELECT 1 FROM domain_pool_bindings other
-           WHERE other.pool_id = p.id AND other.team_id <> $1
-        )
-      ORDER BY p.apex`,
+  const domains = await pool.query(
+    `SELECT apex
+       FROM domain_pool
+      WHERE usable = TRUE AND status = 'active' AND wechat_state = 'safe'
+      ORDER BY apex`,
+  );
+  const sites = await pool.query(
+    `SELECT p.apex, s.host, s.agent_id, a.name AS agent_name,
+            a.username AS agent_username, a.chat_slug
+       FROM domain_pool_sites s
+       JOIN domain_pool p ON p.id = s.pool_id
+       JOIN agents a ON a.id = s.agent_id
+      WHERE s.team_id = $1
+        AND s.status = 'active'
+        AND s.wechat_state = 'safe'
+        AND s.https_ok = TRUE
+        AND p.usable = TRUE
+        AND p.status = 'active'
+      ORDER BY s.id DESC`,
     [teamId]
   );
-  return rows.map((row) => {
-    const assigned = !!row.team_id;
-    const useForTeam = assigned && !row.agent_id;
-    return {
-      domain: row.apex,
-      source: 'pool',
-      entryHost: row.check_host,
-      agentId: row.agent_id || null,
-      useForTeam,
-      agentName: useForTeam ? '一级团队' : (row.agent_name || ''),
-      agentUsername: row.agent_username || '',
-      chatSlug: row.chat_slug || '',
-      chatUrl: assigned && row.check_host ? 'https://' + row.check_host : '',
-    };
-  });
+  const apexRows = domains.rows.map((row) => ({
+    domain: row.apex,
+    source: 'pool',
+    entryHost: '',
+    agentId: null,
+    useForTeam: false,
+    shared: true,
+    auto: false,
+    agentName: '全体客服轮询',
+    agentUsername: '',
+    chatSlug: '',
+    chatUrl: '',
+  }));
+  const siteRows = sites.rows.map((row) => ({
+    domain: row.apex,
+    source: 'pool',
+    entryHost: row.host,
+    agentId: row.agent_id,
+    useForTeam: false,
+    shared: true,
+    auto: true,
+    agentName: row.agent_name || '',
+    agentUsername: row.agent_username || '',
+    chatSlug: row.chat_slug || '',
+    chatUrl: 'https://' + row.host,
+  }));
+  return [...apexRows, ...siteRows];
 }
 
 async function isPoolDomain(name) {
@@ -584,103 +604,16 @@ async function isPoolDomain(name) {
   return rows.length > 0;
 }
 
-async function assignForTeam(teamId, name, { agentId, useForTeam } = {}) {
+async function assignForTeam(teamId, name) {
   const key = String(name || '').trim().toLowerCase();
   const found = await pool.query(
-    `SELECT * FROM domain_pool
+    `SELECT id FROM domain_pool
       WHERE usable = TRUE AND status = 'active' AND wechat_state = 'safe'
         AND (apex = $1 OR check_host = $1)`,
     [key]
   );
-  const row = found.rows[0];
-  if (!row) return { error: 404, message: '域名不在可用池中' };
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const bindingRes = await client.query(
-      'SELECT * FROM domain_pool_bindings WHERE pool_id = $1 FOR UPDATE',
-      [row.id]
-    );
-    const binding = bindingRes.rows[0] || null;
-    if (binding && binding.team_id !== teamId) {
-      await client.query('ROLLBACK');
-      return { error: 400, message: '该域名已由其他团队使用' };
-    }
-    if (!useForTeam && (agentId === null || agentId === undefined || agentId === '')) {
-      if (binding && binding.team_id === teamId) {
-        await client.query('DELETE FROM domain_pool_bindings WHERE id = $1', [binding.id]);
-        if (binding.agent_id) {
-          await client.query(
-            `INSERT INTO domain_pool_opt_outs (team_id, agent_id) VALUES ($1, $2)
-             ON CONFLICT (agent_id) WHERE agent_id IS NOT NULL DO NOTHING`,
-            [teamId, binding.agent_id]
-          );
-        } else {
-          await client.query(
-            `INSERT INTO domain_pool_opt_outs (team_id, agent_id) VALUES ($1, NULL)
-             ON CONFLICT (team_id) WHERE agent_id IS NULL DO NOTHING`,
-            [teamId]
-          );
-        }
-      }
-      await client.query('COMMIT');
-      return { ok: true };
-    }
-    let nextAgent = null;
-    if (!useForTeam) {
-      nextAgent = Number(agentId);
-      if (!Number.isInteger(nextAgent)) {
-        await client.query('ROLLBACK');
-        return { error: 400, message: '参数不正确' };
-      }
-      const agent = await client.query(
-        'SELECT id FROM agents WHERE id = $1 AND team_id = $2',
-        [nextAgent, teamId]
-      );
-      if (!agent.rows[0]) {
-        await client.query('ROLLBACK');
-        return { error: 404, message: '客服不存在' };
-      }
-      const legacy = await client.query('SELECT 1 FROM team_domains WHERE agent_id = $1', [nextAgent]);
-      if (legacy.rowCount) {
-        await client.query('ROLLBACK');
-        return { error: 400, message: '该客服已绑定固定域名' };
-      }
-      await client.query(
-        'DELETE FROM domain_pool_bindings WHERE agent_id = $1 AND pool_id <> $2',
-        [nextAgent, row.id]
-      );
-      await client.query('DELETE FROM domain_pool_opt_outs WHERE agent_id = $1', [nextAgent]);
-    } else {
-      await client.query(
-        'DELETE FROM domain_pool_bindings WHERE team_id = $1 AND agent_id IS NULL AND pool_id <> $2',
-        [teamId, row.id]
-      );
-      await client.query(
-        'DELETE FROM domain_pool_opt_outs WHERE team_id = $1 AND agent_id IS NULL',
-        [teamId]
-      );
-    }
-    if (binding) {
-      await client.query(
-        'UPDATE domain_pool_bindings SET team_id = $1, agent_id = $2, host = $3 WHERE id = $4',
-        [teamId, nextAgent, row.check_host, binding.id]
-      );
-    } else {
-      await client.query(
-        `INSERT INTO domain_pool_bindings (pool_id, team_id, agent_id, host) VALUES ($1, $2, $3, $4)`,
-        [row.id, teamId, nextAgent, row.check_host]
-      );
-    }
-    await client.query('COMMIT');
-    return { ok: true };
-  } catch (err) {
-    try { await client.query('ROLLBACK'); } catch (_) { /* ignore */ }
-    if (err && err.code === '23505') return { error: 400, message: '该客服或团队已绑定其他域名池域名' };
-    throw err;
-  } finally {
-    client.release();
-  }
+  if (!found.rows[0]) return { error: 404, message: '域名不在可用池中' };
+  return { ok: true, shared: true, teamId: Number(teamId) || null };
 }
 
 async function releaseAgent(agentId) {
@@ -690,7 +623,6 @@ async function releaseAgent(agentId) {
 }
 
 async function hostForTeam(teamId) {
-  await ensureDefaults(teamId);
   const { rows } = await pool.query(
     `SELECT b.host
        FROM domain_pool_bindings b
@@ -703,9 +635,22 @@ async function hostForTeam(teamId) {
 }
 
 async function hostForAgent(agentId) {
-  const { rows } = await pool.query('SELECT team_id FROM agents WHERE id = $1', [agentId]);
-  if (!rows[0]) return '';
-  await ensureDefaults(rows[0].team_id);
+  const site = await pool.query(
+    `SELECT s.host
+       FROM domain_pool_sites s
+       JOIN domain_pool p ON p.id = s.pool_id
+      WHERE s.agent_id = $1
+        AND s.status = 'active'
+        AND s.wechat_state = 'safe'
+        AND s.https_ok = TRUE
+        AND p.usable = TRUE
+        AND p.status = 'active'
+        AND p.wechat_state = 'safe'
+      ORDER BY s.id DESC
+      LIMIT 1`,
+    [agentId]
+  );
+  if (site.rows[0]) return site.rows[0].host;
   const hit = await pool.query(
     `SELECT b.host
        FROM domain_pool_bindings b
@@ -718,26 +663,57 @@ async function hostForAgent(agentId) {
 
 async function hostsForAgents(agents) {
   const list = agents || [];
-  const teams = [...new Set(list.map((row) => row.team_id).filter((id) => Number.isInteger(Number(id))))];
-  for (const teamId of teams) await ensureDefaults(teamId);
   const ids = list.map((row) => Number(row.id)).filter((id) => Number.isInteger(id));
   const map = new Map();
   if (!ids.length) return map;
+  const sites = await pool.query(
+    `SELECT s.agent_id, s.host
+       FROM domain_pool_sites s
+       JOIN domain_pool p ON p.id = s.pool_id
+      WHERE s.agent_id = ANY($1::int[])
+        AND s.status = 'active'
+        AND s.wechat_state = 'safe'
+        AND s.https_ok = TRUE
+        AND p.usable = TRUE
+        AND p.status = 'active'
+        AND p.wechat_state = 'safe'
+      ORDER BY s.id`,
+    [ids]
+  );
+  for (const row of sites.rows) map.set(row.agent_id, row.host);
+  const missing = ids.filter((id) => !map.has(id));
+  if (!missing.length) return map;
   const { rows } = await pool.query(
     `SELECT b.agent_id, b.host
        FROM domain_pool_bindings b
        JOIN domain_pool p ON p.id = b.pool_id
       WHERE b.agent_id = ANY($1::int[])
         AND p.usable = TRUE AND p.status = 'active' AND p.wechat_state = 'safe'`,
-    [ids]
+    [missing]
   );
-  for (const row of rows) map.set(row.agent_id, row.host);
+  for (const row of rows) if (!map.has(row.agent_id)) map.set(row.agent_id, row.host);
   return map;
 }
 
 async function lookupBinding(host) {
   const key = String(host || '').trim().toLowerCase();
   if (!key) return null;
+  const site = await pool.query(
+    `SELECT s.agent_id, s.team_id, s.host
+       FROM domain_pool_sites s
+       JOIN domain_pool p ON p.id = s.pool_id
+      WHERE lower(s.host) = $1
+        AND s.status = 'active'
+        AND s.wechat_state = 'safe'
+        AND s.https_ok = TRUE
+        AND p.usable = TRUE
+        AND p.status = 'active'
+        AND p.wechat_state = 'safe'
+      ORDER BY s.id DESC
+      LIMIT 1`,
+    [key]
+  );
+  if (site.rows[0]) return site.rows[0];
   const { rows } = await pool.query(
     `SELECT b.agent_id, b.team_id, b.host
        FROM domain_pool p
@@ -752,10 +728,552 @@ async function lookupBinding(host) {
 
 async function listUsableHosts() {
   const { rows } = await pool.query(
-    `SELECT check_host FROM domain_pool
-      WHERE usable = TRUE AND status = 'active' AND wechat_state = 'safe' AND check_host <> ''`
+    `SELECT check_host AS host FROM domain_pool
+      WHERE usable = TRUE AND status = 'active' AND wechat_state = 'safe' AND check_host <> ''
+     UNION
+     SELECT s.host FROM domain_pool_sites s
+       JOIN domain_pool p ON p.id = s.pool_id
+      WHERE s.status = 'active' AND s.wechat_state = 'safe' AND s.https_ok = TRUE AND s.host <> ''
+        AND p.usable = TRUE AND p.status = 'active'`
   );
-  return rows.map((row) => row.check_host);
+  return rows.map((row) => row.host);
+}
+
+async function listEnabledAgents() {
+  const { rows } = await pool.query(
+    `SELECT a.id, a.team_id
+       FROM agents a
+       JOIN users u ON u.id = a.team_id
+      WHERE a.status = 'enabled' AND u.status = 'enabled'
+      ORDER BY a.id`
+  );
+  return rows.map((row) => ({ id: row.id, teamId: row.team_id }));
+}
+
+async function listAssignableDomains() {
+  const { rows } = await pool.query(
+    `SELECT id, apex, zone_id, status, usable, wechat_state, admitted_level, https_ready, cert_middle
+       FROM domain_pool
+      WHERE usable = TRUE AND status = 'active' AND wechat_state = 'safe' AND https_ready = TRUE
+      ORDER BY id`
+  );
+  return rows.map(mapAssignable);
+}
+
+async function listAgentSites(agentIds) {
+  if (!agentIds.length) return [];
+  const { rows } = await pool.query(
+    `SELECT s.*, p.apex
+       FROM domain_pool_sites s
+       JOIN domain_pool p ON p.id = s.pool_id
+      WHERE s.agent_id = ANY($1::int[])`,
+    [agentIds]
+  );
+  return rows.map(mapSite);
+}
+
+async function discardPool(poolId, reason) {
+  await pool.query(
+    `UPDATE domain_pool
+        SET usable = FALSE,
+            status = 'discarded',
+            reject_reason = $2,
+            updated_at = NOW()
+      WHERE id = $1`,
+    [poolId, String(reason || '二级已拦截').slice(0, 200)]
+  );
+  await pool.query(
+    `UPDATE domain_pool_sites
+        SET status = 'discarded', updated_at = NOW()
+      WHERE pool_id = $1 AND status = 'active'`,
+    [poolId]
+  );
+}
+
+async function createCheckedSite({ agentId, teamId, domain, token, ip }) {
+  const plan = logic.siteBuildPlan(domain);
+  if (!plan.build) return null;
+  const atRoot = plan.level === 'root';
+  const tries = atRoot ? 1 : SITE_PREFIX_TRIES;
+  for (let i = 0; i < tries; i += 1) {
+    const built = logic.buildSiteHost(domain.apex, undefined, {
+      level: plan.level,
+      middle: plan.middle,
+    });
+    if (!logic.hostCoveredByCert(built.host, domain.apex, domain.certMiddle || plan.middle)) return null;
+    let dns;
+    try {
+      dns = await cloudflare.upsertAddressRecord({
+        token,
+        zoneId: domain.zoneId,
+        name: built.host,
+        content: ip,
+      });
+    } catch (err) {
+      console.error('[domain-pool] site dns', domain.apex, err && err.message);
+      continue;
+    }
+    let result;
+    try {
+      result = await wechatBlock.checkHost(built.host);
+    } catch (err) {
+      result = { state: 'unknown', detail: (err && err.message) || '检测失败' };
+    }
+    const state = (result && result.state) || 'unknown';
+    const tls = state === 'safe' ? await poolHttps.probeHttps(built.host) : { ok: false };
+    if (state === 'safe' && !tls.ok) {
+      if (!atRoot) {
+        await pool.query(
+          `UPDATE domain_pool
+              SET https_ready = FALSE, https_status = 'issued', https_error = $2, https_checked_at = NOW(), updated_at = NOW()
+            WHERE id = $1`,
+          [domain.id, String(tls.error || 'https unavailable').slice(0, 200)]
+        );
+      }
+      return null;
+    }
+    if (state !== 'safe') {
+      await cloudflare.applyCleanup({
+        token,
+        zoneId: domain.zoneId,
+        plan: dns.created ? 'delete' : (dns.prev ? 'restore' : 'leave'),
+        recordId: dns.id,
+        prev: dns.prev,
+      }).catch(() => {});
+      continue;
+    }
+    try {
+      const inserted = await pool.query(
+        `INSERT INTO domain_pool_sites (
+            pool_id, team_id, agent_id, host, probe_label, middle_label,
+            wechat_state, wechat_status, wechat_detail, wechat_checked_at,
+            status, https_ok, dns_record_id, dns_created, dns_prev
+          ) VALUES (
+            $1, $2, $3, $4, $5, $6,
+            'safe', '正常', $7, NOW(),
+            'active', TRUE, $8, $9, $10::jsonb
+          )
+          RETURNING *`,
+        [
+          domain.id,
+          teamId,
+          agentId,
+          built.host,
+          built.probe,
+          built.middle,
+          String((result && result.detail) || '').slice(0, 500),
+          dns.id || '',
+          !!dns.created,
+          dns.prev ? JSON.stringify(dns.prev) : null,
+        ]
+      );
+      return mapSite({ ...inserted.rows[0], apex: domain.apex });
+    } catch (err) {
+      if (err && err.code === '23505') {
+        if (atRoot) {
+          const existing = await pool.query(
+            `SELECT * FROM domain_pool_sites WHERE host = $1 AND agent_id = $2`,
+            [built.host, agentId]
+          );
+          if (existing.rows[0]) {
+            await pool.query(
+              `UPDATE domain_pool_sites
+                  SET status = 'active',
+                      wechat_state = 'safe',
+                      wechat_status = '正常',
+                      wechat_checked_at = NOW(),
+                      updated_at = NOW()
+                WHERE id = $1`,
+              [existing.rows[0].id]
+            );
+            return mapSite({ ...existing.rows[0], apex: domain.apex, host: built.host, wechat_state: 'safe', status: 'active' });
+          }
+        }
+        await cloudflare.applyCleanup({
+          token,
+          zoneId: domain.zoneId,
+          plan: dns.created ? 'delete' : 'leave',
+          recordId: dns.id,
+          prev: dns.prev,
+        }).catch(() => {});
+        continue;
+      }
+      throw err;
+    }
+  }
+  return null;
+}
+
+async function reviewActiveSites() {
+  const { rows } = await pool.query(
+    `SELECT s.id, s.host, s.pool_id, s.wechat_state, s.status, p.apex
+       FROM domain_pool_sites s
+       JOIN domain_pool p ON p.id = s.pool_id
+      WHERE s.status = 'active' AND s.wechat_state = 'safe'
+        AND p.usable = TRUE AND p.status = 'active'`
+  );
+  const sites = rows.map((row) => ({
+    id: row.id,
+    host: row.host,
+    poolId: row.pool_id,
+    apex: row.apex,
+    wechatState: row.wechat_state,
+    status: row.status,
+  }));
+  const actions = await logic.planSiteReviews({
+    sites,
+    checkHost: (host) => wechatBlock.checkHost(host),
+  });
+  for (const action of actions) {
+    if (action.type === 'keep') {
+      await pool.query(
+        'UPDATE domain_pool_sites SET wechat_checked_at = NOW(), updated_at = NOW() WHERE id = $1',
+        [action.siteId]
+      );
+    } else if (action.type === 'unusable') {
+      await pool.query(
+        `UPDATE domain_pool_sites
+            SET wechat_state = $2,
+                wechat_status = $3,
+                wechat_checked_at = NOW(),
+                updated_at = NOW()
+          WHERE id = $1`,
+        [action.siteId, action.state, logic.wechatStatusText(action.state)]
+      );
+    } else if (action.type === 'block-site' || action.type === 'discard-domain' || action.type === 'use-root') {
+      await pool.query(
+        `UPDATE domain_pool_sites
+            SET status = 'blocked',
+                wechat_state = 'blocked',
+                wechat_status = '停止访问',
+                wechat_checked_at = NOW(),
+                updated_at = NOW()
+          WHERE id = $1`,
+        [action.siteId]
+      );
+      if (action.type === 'discard-domain') await discardPool(action.poolId, '三级、二级、根域名均未正常');
+      if (action.type === 'use-root') {
+        await pool.query(
+          `UPDATE domain_pool
+              SET admitted_level = 'root',
+                  usable = TRUE,
+                  status = 'active',
+                  wechat_state = 'safe',
+                  wechat_status = '正常',
+                  reject_reason = '',
+                  updated_at = NOW()
+            WHERE id = $1`,
+          [action.poolId]
+        );
+      }
+    }
+  }
+  return actions;
+}
+
+async function preheatOnce() {
+  const token = await readToken();
+  const visitor = await getVisitorIp();
+  const agents = await listEnabledAgents();
+  const domains = await listAssignableDomains();
+  const sites = await listAgentSites(agents.map((agent) => agent.id));
+  const cursor = Number(await getSetting(RR_KEY) || 0);
+  const result = await logic.ensureAgentSites({
+    agents,
+    sites,
+    domains,
+    cursor,
+    maxRounds: 3,
+    buildSite: (item) => createCheckedSite({
+      agentId: item.agentId,
+      teamId: item.teamId,
+      domain: item.domain,
+      token,
+      ip: visitor.ip,
+    }),
+  });
+  await setSetting(RR_KEY, String(result.cursor || 0));
+  return result;
+}
+
+const preparingIds = new Set();
+let prepRunning = false;
+
+let accountKeyPromise = null;
+
+function ensureAcmeAccountKey() {
+  if (!accountKeyPromise) {
+    accountKeyPromise = (async () => {
+      const stored = await getSetting('acme_account_key');
+      if (stored) {
+        const pem = decryptSecret(stored);
+        if (pem) return pem;
+      }
+      const created = await poolHttps.createAccountKey();
+      await setSetting('acme_account_key', encryptSecret(created));
+      return created;
+    })().catch((err) => {
+      accountKeyPromise = null;
+      throw err;
+    });
+  }
+  return accountKeyPromise;
+}
+
+async function markCoveredSites(poolId, apex, middle) {
+  const { rows } = await pool.query(
+    `SELECT id, host FROM domain_pool_sites
+      WHERE pool_id = $1 AND status = 'active' AND wechat_state = 'safe'`,
+    [poolId]
+  );
+  for (const row of rows) {
+    if (!logic.hostCoveredByCert(row.host, apex, middle)) {
+      await pool.query(
+        'UPDATE domain_pool_sites SET https_ok = FALSE, updated_at = NOW() WHERE id = $1 AND https_ok = TRUE',
+        [row.id]
+      );
+      continue;
+    }
+    const probed = await poolHttps.probeHttps(row.host);
+    await pool.query(
+      'UPDATE domain_pool_sites SET https_ok = $2, updated_at = NOW() WHERE id = $1',
+      [row.id, probed.ok === true]
+    );
+  }
+}
+
+async function prepareDomainById(id) {
+  const poolId = Number(id);
+  if (!Number.isInteger(poolId) || preparingIds.has(poolId)) return;
+  preparingIds.add(poolId);
+  try {
+    const { rows } = await pool.query('SELECT * FROM domain_pool WHERE id = $1', [poolId]);
+    const row = rows[0];
+    if (!row || row.usable !== true || row.status !== 'active' || row.wechat_state !== 'safe') return;
+    if (logic.protectedApex(row.apex)) return;
+    const sites = await pool.query(
+      `SELECT middle_label FROM domain_pool_sites WHERE pool_id = $1 AND middle_label <> ''`,
+      [poolId]
+    );
+    let middle = logic.chooseCertMiddle({
+      certMiddle: row.cert_middle,
+      siteMiddles: sites.rows.map((item) => item.middle_label),
+      admissionMiddle: row.middle_label,
+    });
+    if (!middle) middle = logic.randomLabel();
+    await pool.query(
+      `UPDATE domain_pool
+          SET cert_middle = $2, https_status = 'pending', https_error = '', updated_at = NOW()
+        WHERE id = $1`,
+      [poolId, middle]
+    );
+    const token = await readToken();
+    const visitor = await getVisitorIp();
+    await cloudflare.upsertAddressRecord({
+      token,
+      zoneId: row.zone_id,
+      name: '*.' + middle + '.' + row.apex,
+      content: visitor.ip,
+    });
+    const issued = await poolHttps.issueCertificate({
+      apex: row.apex,
+      middle,
+      zoneId: row.zone_id,
+      token,
+      accountKeyPem: await ensureAcmeAccountKey(),
+    });
+    await pool.query(
+      `UPDATE domain_pool
+          SET cert_pem = $2,
+              key_pem = $3,
+              https_status = 'issued',
+              https_ready = FALSE,
+              https_not_after = $4,
+              https_error = '',
+              https_checked_at = NOW(),
+              updated_at = NOW()
+        WHERE id = $1`,
+      [poolId, issued.fullchain, encryptSecret(issued.privkey), issued.notAfter]
+    );
+    if (process.env.POOL_HTTPS_APPLY === '1') {
+      await poolHttps.applyIssuedCert({
+        apex: row.apex,
+        middle,
+        fullchain: issued.fullchain,
+        privkey: issued.privkey,
+        serveRoot: row.admitted_level === 'root',
+      });
+    }
+    const probed = await poolHttps.probeHttps(logic.probeHost(row.apex, middle));
+    await pool.query(
+      `UPDATE domain_pool
+          SET https_ready = $2,
+              https_status = CASE WHEN $2 THEN 'ready' ELSE 'issued' END,
+              https_error = $3,
+              https_checked_at = NOW(),
+              updated_at = NOW()
+        WHERE id = $1`,
+      [poolId, probed.ok === true, probed.ok ? '' : String(probed.error || '').slice(0, 200)]
+    );
+    if (probed.ok) await markCoveredSites(poolId, row.apex, middle);
+  } catch (err) {
+    const message = cloudflare.redact(String((err && err.message) || err), '');
+    await pool.query(
+      `UPDATE domain_pool
+          SET https_status = 'failed', https_error = $2, https_checked_at = NOW(), updated_at = NOW()
+        WHERE id = $1 AND https_status = 'pending'`,
+      [poolId, message.slice(0, 300)]
+    ).catch(() => {});
+    console.error('[domain-pool] cert', message);
+  } finally {
+    preparingIds.delete(poolId);
+  }
+}
+
+function scheduleCertPrep(poolId) {
+  setImmediate(() => {
+    prepareDomainById(poolId).catch((err) => console.error('[domain-pool] cert', err && err.message));
+  });
+}
+
+async function prepareMissingCerts() {
+  if (prepRunning) return;
+  prepRunning = true;
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, apex, usable, status, wechat_state, https_status, cert_pem, https_not_after, https_checked_at
+         FROM domain_pool
+        WHERE usable = TRUE AND status = 'active' AND wechat_state = 'safe'
+        ORDER BY id`
+    );
+    const needing = logic.domainsNeedingCert(rows.map((row) => ({
+      id: row.id,
+      apex: row.apex,
+      usable: row.usable === true,
+      status: row.status,
+      wechatState: row.wechat_state || '',
+      httpsStatus: row.https_status || '',
+      certPem: row.cert_pem || '',
+      notAfter: row.https_not_after ? new Date(row.https_not_after).getTime() : 0,
+      httpsCheckedAt: row.https_checked_at ? new Date(row.https_checked_at).getTime() : 0,
+    })), Date.now());
+    await logic.mapWithConcurrency(needing, logic.CERT_PREP_CONCURRENCY, (row) => prepareDomainById(row.id));
+  } finally {
+    prepRunning = false;
+  }
+}
+
+async function refreshHttpsReady() {
+  const { rows } = await pool.query(
+    `SELECT id, apex, cert_middle, https_ready
+       FROM domain_pool
+      WHERE usable = TRUE AND status = 'active' AND wechat_state = 'safe'
+        AND cert_pem <> '' AND cert_middle <> '' AND https_status <> 'pending'`
+  );
+  for (const row of rows) {
+    if (logic.protectedApex(row.apex)) continue;
+    const probed = await poolHttps.probeHttps(logic.probeHost(row.apex, row.cert_middle));
+    if (probed.ok !== (row.https_ready === true)) {
+      await pool.query(
+        `UPDATE domain_pool
+            SET https_ready = $2,
+                https_status = CASE WHEN $2 THEN 'ready' ELSE https_status END,
+                https_error = $3,
+                https_checked_at = NOW(),
+                updated_at = NOW()
+          WHERE id = $1`,
+        [row.id, probed.ok === true, probed.ok ? '' : String(probed.error || '').slice(0, 200)]
+      );
+    }
+    if (probed.ok) await markCoveredSites(row.id, row.apex, row.cert_middle);
+  }
+  await refreshBuiltHostTls();
+}
+
+async function listBuiltHosts() {
+  const { rows } = await pool.query(
+    `SELECT DISTINCT lower(host) AS host
+       FROM domain_pool_sites
+      WHERE host <> '' AND status <> 'discarded'
+      ORDER BY 1`
+  );
+  return rows.map((row) => row.host).filter((host) => logic.http01HostAllowed(host));
+}
+
+async function refreshBuiltHostTls() {
+  const { rows } = await pool.query(
+    `SELECT s.id, s.host
+       FROM domain_pool_sites s
+      WHERE s.host <> '' AND s.status = 'active' AND s.wechat_state = 'safe'`
+  );
+  for (const row of rows) {
+    if (!logic.http01HostAllowed(row.host)) continue;
+    const probed = await poolHttps.probeHttps(row.host);
+    await pool.query(
+      'UPDATE domain_pool_sites SET https_ok = $2, updated_at = NOW() WHERE id = $1',
+      [row.id, probed.ok === true]
+    );
+  }
+}
+
+async function listIssuedCerts() {
+  const { rows } = await pool.query(
+    `SELECT apex, cert_middle, cert_pem, key_pem, admitted_level
+       FROM domain_pool
+      WHERE cert_pem <> '' AND key_pem <> '' AND cert_middle <> ''
+      ORDER BY apex`
+  );
+  const list = [];
+  for (const row of rows) {
+    if (logic.protectedApex(row.apex)) continue;
+    const privkey = decryptSecret(row.key_pem);
+    if (!privkey) continue;
+    list.push({
+      apex: row.apex,
+      middle: row.cert_middle,
+      fullchain: row.cert_pem,
+      privkey,
+      serveRoot: row.admitted_level === 'root',
+    });
+  }
+  return list;
+}
+
+let maintenanceTimer = null;
+let maintenanceRunning = false;
+
+async function maintenanceTick() {
+  if (maintenanceRunning) return { skipped: true };
+  maintenanceRunning = true;
+  const prep = prepareMissingCerts().catch((err) => console.error('[domain-pool] cert prep', err && err.message));
+  try {
+    const reviewed = await reviewActiveSites();
+    await refreshHttpsReady();
+    const preheated = await preheatOnce();
+    return { reviewed, preheated };
+  } finally {
+    maintenanceRunning = false;
+    prep.catch(() => {});
+  }
+}
+
+function startMaintenance() {
+  if (maintenanceTimer) return;
+  const tick = async () => {
+    try {
+      const summary = await maintenanceTick();
+      if (summary && !summary.skipped && summary.preheated) {
+        const created = (summary.preheated.created || []).length;
+        console.log('[domain-pool] preheat created=' + created + ' complete=' + summary.preheated.complete);
+      }
+    } catch (err) {
+      console.error('[domain-pool] maintenance', err && err.message);
+    }
+  };
+  setTimeout(tick, 15 * 1000).unref();
+  maintenanceTimer = setInterval(tick, 60 * 1000);
+  if (maintenanceTimer.unref) maintenanceTimer.unref();
+  console.log('[domain-pool] preheat started, interval=60000ms');
 }
 
 module.exports = {
@@ -784,4 +1302,8 @@ module.exports = {
   hostsForAgents,
   lookupBinding,
   listUsableHosts,
+  listIssuedCerts,
+  listBuiltHosts,
+  startMaintenance,
 };
+

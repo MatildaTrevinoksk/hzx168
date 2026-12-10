@@ -316,6 +316,8 @@ export interface TeamDomain {
   source?: 'legacy' | 'pool'
   entryHost?: string
   useForTeam?: boolean
+  shared?: boolean
+  auto?: boolean
 }
 
 export type PlatformCode = 'qwen' | 'doubao'

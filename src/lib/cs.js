@@ -780,8 +780,25 @@ async function getChannelBySlug(chatSlug, req) {
     "SELECT domain FROM user_sites WHERE chat_slug = $1 AND status <> 'deleted'",
     [chatSlug]
   );
-  const allowed = new Set([domain, ...siteRes.rows.map((r) => r.domain)].filter(Boolean));
-  agent.chat_domain = domain || (siteRes.rows[0] && siteRes.rows[0].domain) || '';
+  let poolHosts = [];
+  try {
+    const pooled = await pool.query(
+      `SELECT s.host
+         FROM domain_pool_sites s
+         JOIN domain_pool p ON p.id = s.pool_id
+        WHERE s.agent_id = $1
+          AND s.status = 'active'
+          AND s.wechat_state = 'safe'
+          AND p.usable = TRUE
+          AND p.status = 'active'`,
+      [agent.id]
+    );
+    poolHosts = pooled.rows.map((row) => row.host);
+  } catch (err) {
+    if (!err || err.code !== '42P01') console.error('[domain-pool] agent sites', err && err.message);
+  }
+  const allowed = new Set([domain, ...siteRes.rows.map((r) => r.domain), ...poolHosts].filter(Boolean));
+  agent.chat_domain = domain || (siteRes.rows[0] && siteRes.rows[0].domain) || poolHosts[0] || '';
 
   // 主站（hzx168.cc）永远放行；自定义域名才需要匹配绑定关系
   if (host && !isMainHost(host)) {

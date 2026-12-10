@@ -15,6 +15,8 @@ const { migrate } = require('./db/migrate');
 const { initGeo } = require('./lib/geo');
 const { attachWs } = require('./ws');
 const wechatBlock = require('./lib/wechat-block');
+const domainPool = require('./lib/domain-pool');
+const poolCertSync = require('./routes/pool-cert-sync');
 
 const app = express();
 app.disable('x-powered-by');
@@ -32,6 +34,7 @@ app.use('/api/team', teamRoutes);
 app.use('/api/agent', agentRoutes);
 app.use('/api/cs', csRoutes);
 app.use('/api/deploy', deployPublicRoutes);
+app.use('/api/internal/pool-certs', poolCertSync);
 const portalPublicRoutes = require('./routes/portal-public');
 app.use('/api/portal', portalPublicRoutes);
 // 已下线：域名商城、我的钱包、余额充值（接口不再挂载，历史数据与站点保留）
@@ -70,6 +73,7 @@ async function start() {
   await initGeo();
   deployLib.startSessionSync();
   wechatBlock.startWechatBlockCheck();
+  domainPool.startMaintenance();
   qwen.warmup();
   const server = http.createServer(app);
   attachWs(server);

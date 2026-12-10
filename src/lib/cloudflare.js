@@ -135,6 +135,41 @@ async function upsertAddressRecord({ token, zoneId, name, content, fetchImpl } =
   };
 }
 
+async function upsertTxtRecord({ token, zoneId, name, content, fetchImpl } = {}) {
+  const listed = await cfRequest({
+    token,
+    fetchImpl,
+    path: '/zones/' + encodeURIComponent(zoneId) + '/dns_records?type=TXT&name=' + encodeURIComponent(name),
+  });
+  const found = (listed.result || []).find((row) => row && row.type === 'TXT' && sameName(row.name, name));
+  const payload = {
+    type: 'TXT',
+    name,
+    content: String(content || ''),
+    proxied: false,
+    ttl: 120,
+    comment: 'hzx-domain-pool-acme',
+  };
+  if (found) {
+    const updated = await cfRequest({
+      token,
+      fetchImpl,
+      method: 'PATCH',
+      path: '/zones/' + encodeURIComponent(zoneId) + '/dns_records/' + encodeURIComponent(found.id),
+      body: payload,
+    });
+    return { id: String((updated.result && updated.result.id) || found.id), created: false };
+  }
+  const created = await cfRequest({
+    token,
+    fetchImpl,
+    method: 'POST',
+    path: '/zones/' + encodeURIComponent(zoneId) + '/dns_records',
+    body: payload,
+  });
+  return { id: String(created.result && created.result.id), created: true };
+}
+
 async function deleteRecord({ token, zoneId, recordId, fetchImpl } = {}) {
   try {
     await cfRequest({
@@ -181,6 +216,7 @@ module.exports = {
   redact,
   listZones,
   upsertAddressRecord,
+  upsertTxtRecord,
   deleteRecord,
   restoreRecord,
   applyCleanup,

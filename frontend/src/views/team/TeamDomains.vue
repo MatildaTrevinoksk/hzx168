@@ -127,13 +127,18 @@ onMounted(load)
   <div class="page">
     <div class="intro">
       <h2>我的域名</h2>
-      <p>固定域名仍按原来的方式，分配给客服后入口是域名根地址。域名池里检测通过的域名不用管理员再授权，一级团队和客服都可以直接使用或改绑。域名池的访客入口是三级主机，例如 https://hu3.x5b.example.com。一个域名同时只给一个入口。</p>
+      <p>固定域名仍按原来的方式，分配给客服后入口是域名根地址。域名池里检测通过的域名不用再授权，也不单独分配：全体客服按轮询共用，同一个域名可以重复分给多个客服。自动建站的入口只带随机前缀，例如 https://hu1.h16.example.com，没有路径后缀。</p>
     </div>
 
     <el-alert v-if="unavailable" type="warning" :closable="false" :title="unavailable" class="banner" />
 
     <el-card v-loading="loading" shadow="never" class="card">
-      <el-table v-if="domains.length" :data="domains" empty-text="暂无可用域名">
+      <el-table
+        v-if="domains.length"
+        :data="domains"
+        empty-text="暂无可用域名"
+        :row-key="(row: TeamDomain) => `${row.source || 'legacy'}:${row.domain}:${row.entryHost || ''}:${row.agentId || ''}`"
+      >
         <el-table-column label="域名" min-width="220">
           <template #default="{ row }">
             <div class="domain">{{ row.domain }}</div>
@@ -145,7 +150,9 @@ onMounted(load)
         </el-table-column>
         <el-table-column label="分配给" min-width="220">
           <template #default="{ row }">
+            <span v-if="row.shared">{{ row.auto ? (row.agentName || '客服') : '全体客服轮询' }}</span>
             <el-select
+              v-else
               :model-value="picks[row.domain] ?? null"
               clearable
               filterable
@@ -154,7 +161,6 @@ onMounted(load)
               style="width: 100%"
               @update:model-value="(value: number | 'team' | null) => assign(row.domain, value ?? null)"
             >
-              <el-option v-if="row.source === 'pool'" label="一级团队（本账号）" value="team" />
               <el-option
                 v-for="agent in agents"
                 :key="agent.id"
@@ -170,6 +176,7 @@ onMounted(load)
               <span class="url">{{ row.chatUrl }}</span>
               <el-button type="primary" link @click="copyLink(row.chatUrl)">复制</el-button>
             </div>
+            <span v-else-if="row.shared" class="muted">自动建站</span>
             <span v-else class="muted">分配后生成</span>
           </template>
         </el-table-column>

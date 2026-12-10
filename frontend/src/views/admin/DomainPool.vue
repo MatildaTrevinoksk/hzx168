@@ -30,8 +30,8 @@ function tagType(row: DomainPoolItem) {
 }
 
 function holder(row: DomainPoolItem) {
-  if (row.useForTeam) return `一级团队 ${row.boundTeamUsername || ''}`.trim()
-  if (row.boundAgentId) return `${row.boundAgentName || '客服'}${row.boundTeamUsername ? ' / ' + row.boundTeamUsername : ''}`
+  if (row.status === 'discarded') return '已废弃'
+  if (row.usable) return '全体客服轮询'
   return '未使用'
 }
 
@@ -175,8 +175,12 @@ onMounted(() => {
     <div class="head">
       <h2>域名池</h2>
       <p>
-        勾选 Cloudflare 账号里的域名并导入。系统把随机三级主机解析到访客前端，且只开 DNS（灰色云朵，关闭代理）。
-        检测地址形如 https://hu3.x5b.example.com/ ，只有结果是「正常」才会成为可用入口。一级团队和客服可以直接使用，不用再单独授权。
+        勾选 Cloudflare 账号里的域名并导入。入库按顺序检测随机三级主机、它的二级、再检测根域名。
+        只要其中一级是「正常」就入库；「停止访问」和「继续访问」不算通过，但后面仍有「正常」也可以入库。
+        三级、二级、根域名全部是停止访问或继续访问才不入库。检测失败不算正常。
+        入库后全体客服轮询共用，不需要再授权，也不单独分配。建站只加随机前缀，例如 https://hu1.h16.example.com，不加路径。
+        已建的三级主机后来变成停止访问时，会再查二级；二级也是停止访问就再查根域名。根域名仍正常就继续用，并且改在根域名上建站。三级、二级、根域名都不正常才废弃。
+        解析仍是 DNS-only（灰色云朵）A 记录，指向访客前端。入库时就为固定的二级标签申请 *.二级.根域名 证书，预热和建站不再现场申请。证书装好并且 https 能打开之后，才会把链接交给客服。每分钟会给还没有可用站点的客服补一个。
       </p>
     </div>
 
@@ -242,7 +246,18 @@ onMounted(() => {
         <el-table-column prop="apex" label="域名" min-width="150" />
         <el-table-column label="检测主机" min-width="210">
           <template #default="{ row }">
-            <span class="mono">{{ row.checkHost || '—' }}</span>
+            <span v-if="row.admittedLevel === 'root'" class="mono">根域名通过</span>
+            <span v-else class="mono">{{ row.checkHost || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="证书" width="120">
+          <template #default="{ row }">
+            <span v-if="row.httpsReady">可用</span>
+            <span v-else-if="row.httpsStatus === 'issued'">待安装</span>
+            <span v-else-if="row.httpsStatus === 'pending'">准备中</span>
+            <span v-else-if="row.httpsStatus === 'failed'">失败</span>
+            <span v-else-if="row.usable">未准备</span>
+            <span v-else>—</span>
           </template>
         </el-table-column>
         <el-table-column label="检测结果" width="120">
