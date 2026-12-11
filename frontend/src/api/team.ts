@@ -9,6 +9,7 @@ import type {
   TeamProfile,
   UploadResult,
   IpBlacklistItem,
+  TeamAgentLink,
   TeamDomain,
 } from '@/types'
 import { http, unwrap } from '@/api/http'
@@ -130,9 +131,17 @@ export async function removeIpBlacklist(id: number): Promise<void> {
 }
 
 
-export async function fetchDomains(): Promise<TeamDomain[]> {
+export async function fetchTeamDomains(): Promise<{ list: TeamDomain[]; agentLinks: TeamAgentLink[] | null }> {
   const { data } = await http.get('/team/domains')
-  return unwrap<{ list: TeamDomain[] }>(data).list
+  const payload = unwrap<{ list: TeamDomain[]; agentLinks?: TeamAgentLink[] | null }>(data)
+  return {
+    list: payload.list,
+    agentLinks: Array.isArray(payload.agentLinks) ? payload.agentLinks : null,
+  }
+}
+
+export async function fetchDomains(): Promise<TeamDomain[]> {
+  return (await fetchTeamDomains()).list
 }
 
 export async function assignDomain(payload: {

@@ -3,42 +3,53 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as teamApi from '@/api/team'
 import { useTeamStore } from '@/stores/team'
-import type { TeamDomain } from '@/types'
+import type { TeamAgentLink, TeamDomain } from '@/types'
 import { copyText } from '@/utils/chat'
 
 const team = useTeamStore()
 const loading = ref(false)
 const unavailable = ref('')
 const domains = ref<TeamDomain[]>([])
+const agentLinks = ref<TeamAgentLink[] | null>(null)
 
-// Pool sites come back newest first. The first chatUrl for an agent is the
-// current host; older sites for the same agent are not shown.
+// Older backends omit agentLinks. Pool sites then come back newest first, and
+// the first chatUrl for an agent is the current host.
 function currentLink(agentId: number) {
   const row = domains.value.find((item) => item.agentId === agentId && item.chatUrl)
   return row?.chatUrl || ''
 }
 
-const rows = computed(() =>
-  team.agents.map((agent) => ({
+const rows = computed(() => {
+  if (agentLinks.value) {
+    return agentLinks.value.map((item) => ({
+      id: item.agentId,
+      name: item.agentName || item.agentUsername,
+      username: item.agentUsername,
+      chatUrl: item.chatUrl || '',
+    }))
+  }
+  return team.agents.map((agent) => ({
     id: agent.id,
     name: agent.csNickname || agent.name || agent.username,
     username: agent.username,
     chatUrl: currentLink(agent.id),
-  })),
-)
+  }))
+})
 
 async function load() {
   loading.value = true
   unavailable.value = ''
   try {
     await team.loadAgents()
-    const list = await teamApi.fetchDomains()
-    domains.value = list.filter((item) => item.source === 'pool')
+    const page = await teamApi.fetchTeamDomains()
+    agentLinks.value = page.agentLinks
+    domains.value = page.agentLinks ? [] : page.list.filter((item) => item.source === 'pool')
   } catch (error) {
     const message = error instanceof Error ? error.message : '加载失败'
     unavailable.value = message.includes('404') || message.includes('Not Found') || message.includes('找不到')
       ? '域名接口还没就绪，域名池会在接口上线后显示。'
       : message
+    agentLinks.value = null
     domains.value = []
   } finally {
     loading.value = false

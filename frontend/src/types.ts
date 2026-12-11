@@ -322,6 +322,14 @@ export interface TeamDomain {
   auto?: boolean
 }
 
+export interface TeamAgentLink {
+  agentId: number
+  agentName: string
+  agentUsername: string
+  chatUrl: string
+  preheatUrl?: string
+}
+
 export type PlatformCode = 'qwen' | 'doubao'
 export type PlatformStatus = 'enabled' | 'disabled'
 export type HostedAccountStatus = 'enabled' | 'disabled' | 'revoked'
