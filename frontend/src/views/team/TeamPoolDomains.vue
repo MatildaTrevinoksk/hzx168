@@ -13,7 +13,9 @@ const unavailable = ref('')
 const domains = ref<TeamDomain[]>([])
 const agentLinks = ref<TeamAgentLink[] | null>(null)
 const REFRESH_MS = 60_000
-let pending: Promise<void> | null = null
+let alive = true
+let recheckEpoch = 0
+let pendingGet: Promise<void> | null = null
 let timer: number | undefined
 
 // Older backends omit agentLinks. Pool sites then come back newest first, and
@@ -47,19 +49,25 @@ function failureText(error: unknown) {
     : message
 }
 
+function applyPage(page: { list: TeamDomain[]; agentLinks: TeamAgentLink[] | null }) {
+  agentLinks.value = page.agentLinks
+  domains.value = page.agentLinks ? [] : page.list.filter((item) => item.source === 'pool')
+  unavailable.value = ''
+}
+
 function pull() {
-  if (!pending) {
-    pending = (async () => {
+  if (!pendingGet) {
+    const epoch = recheckEpoch
+    pendingGet = (async () => {
       await team.loadAgents()
       const page = await teamApi.fetchTeamDomains()
-      agentLinks.value = page.agentLinks
-      domains.value = page.agentLinks ? [] : page.list.filter((item) => item.source === 'pool')
-      unavailable.value = ''
+      if (!alive || epoch !== recheckEpoch) return
+      applyPage(page)
     })().finally(() => {
-      pending = null
+      pendingGet = null
     })
   }
-  return pending
+  return pendingGet
 }
 
 async function load() {
@@ -67,28 +75,33 @@ async function load() {
   try {
     await pull()
   } catch (error) {
+    if (!alive) return
     unavailable.value = failureText(error)
     agentLinks.value = null
     domains.value = []
   } finally {
-    loading.value = false
+    if (alive) loading.value = false
   }
 }
 
 async function refreshNow() {
+  if (refreshing.value) return
   refreshing.value = true
+  const epoch = ++recheckEpoch
   try {
-    await pull()
+    const page = await teamApi.refreshTeamDomains()
+    if (!alive || epoch !== recheckEpoch) return
+    applyPage(page)
     ElMessage.success('已更新')
   } catch (error) {
-    ElMessage.error(failureText(error))
+    if (alive) ElMessage.error(failureText(error))
   } finally {
-    refreshing.value = false
+    if (alive && epoch === recheckEpoch) refreshing.value = false
   }
 }
 
 function refreshQuietly() {
-  if (document.visibilityState === 'hidden') return
+  if (document.visibilityState === 'hidden' || refreshing.value) return
   void pull().catch(() => {})
 }
 
@@ -113,6 +126,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  alive = false
   if (timer) window.clearInterval(timer)
   document.removeEventListener('visibilitychange', onVisible)
 })

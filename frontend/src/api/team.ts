@@ -131,13 +131,22 @@ export async function removeIpBlacklist(id: number): Promise<void> {
 }
 
 
-export async function fetchTeamDomains(): Promise<{ list: TeamDomain[]; agentLinks: TeamAgentLink[] | null }> {
-  const { data } = await http.get('/team/domains')
-  const payload = unwrap<{ list: TeamDomain[]; agentLinks?: TeamAgentLink[] | null }>(data)
+function readDomainPage(data: { code: number; data: { list: TeamDomain[]; agentLinks?: TeamAgentLink[] | null } }) {
+  const payload = unwrap(data)
   return {
     list: payload.list,
     agentLinks: Array.isArray(payload.agentLinks) ? payload.agentLinks : null,
   }
+}
+
+export async function fetchTeamDomains(): Promise<{ list: TeamDomain[]; agentLinks: TeamAgentLink[] | null }> {
+  const { data } = await http.get('/team/domains')
+  return readDomainPage(data)
+}
+
+export async function refreshTeamDomains(): Promise<{ list: TeamDomain[]; agentLinks: TeamAgentLink[] | null }> {
+  const { data } = await http.post('/team/domains/refresh', undefined, { timeout: 90_000 })
+  return readDomainPage(data)
 }
 
 export async function fetchDomains(): Promise<TeamDomain[]> {
