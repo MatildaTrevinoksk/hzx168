@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as teamApi from '@/api/team'
 import { useTeamStore } from '@/stores/team'
@@ -8,9 +8,13 @@ import { copyText } from '@/utils/chat'
 
 const team = useTeamStore()
 const loading = ref(false)
+const refreshing = ref(false)
 const unavailable = ref('')
 const domains = ref<TeamDomain[]>([])
 const agentLinks = ref<TeamAgentLink[] | null>(null)
+const REFRESH_MS = 60_000
+let pending: Promise<void> | null = null
+let timer: number | undefined
 
 // Older backends omit agentLinks. Pool sites then come back newest first, and
 // the first chatUrl for an agent is the current host.
@@ -36,24 +40,60 @@ const rows = computed(() => {
   }))
 })
 
+function failureText(error: unknown) {
+  const message = error instanceof Error ? error.message : '更新失败'
+  return message.includes('404') || message.includes('Not Found') || message.includes('找不到')
+    ? '域名接口还没就绪，域名池会在接口上线后显示。'
+    : message
+}
+
+function pull() {
+  if (!pending) {
+    pending = (async () => {
+      await team.loadAgents()
+      const page = await teamApi.fetchTeamDomains()
+      agentLinks.value = page.agentLinks
+      domains.value = page.agentLinks ? [] : page.list.filter((item) => item.source === 'pool')
+      unavailable.value = ''
+    })().finally(() => {
+      pending = null
+    })
+  }
+  return pending
+}
+
 async function load() {
   loading.value = true
-  unavailable.value = ''
   try {
-    await team.loadAgents()
-    const page = await teamApi.fetchTeamDomains()
-    agentLinks.value = page.agentLinks
-    domains.value = page.agentLinks ? [] : page.list.filter((item) => item.source === 'pool')
+    await pull()
   } catch (error) {
-    const message = error instanceof Error ? error.message : '加载失败'
-    unavailable.value = message.includes('404') || message.includes('Not Found') || message.includes('找不到')
-      ? '域名接口还没就绪，域名池会在接口上线后显示。'
-      : message
+    unavailable.value = failureText(error)
     agentLinks.value = null
     domains.value = []
   } finally {
     loading.value = false
   }
+}
+
+async function refreshNow() {
+  refreshing.value = true
+  try {
+    await pull()
+    ElMessage.success('已更新')
+  } catch (error) {
+    ElMessage.error(failureText(error))
+  } finally {
+    refreshing.value = false
+  }
+}
+
+function refreshQuietly() {
+  if (document.visibilityState === 'hidden') return
+  void pull().catch(() => {})
+}
+
+function onVisible() {
+  if (document.visibilityState === 'visible') refreshQuietly()
 }
 
 async function copyLink(url: string) {
@@ -66,13 +106,25 @@ async function copyLink(url: string) {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  void load()
+  timer = window.setInterval(refreshQuietly, REFRESH_MS)
+  document.addEventListener('visibilitychange', onVisible)
+})
+
+onBeforeUnmount(() => {
+  if (timer) window.clearInterval(timer)
+  document.removeEventListener('visibilitychange', onVisible)
+})
 </script>
 
 <template>
   <div class="page">
     <div class="intro">
-      <h2>域名池</h2>
+      <div class="intro-head">
+        <h2>域名池</h2>
+        <el-button :loading="refreshing" @click="refreshNow">实时更新</el-button>
+      </div>
       <p>每位客服一行，只显示当前可用的对话链接。</p>
     </div>
 
@@ -128,10 +180,22 @@ onMounted(load)
   margin-bottom: 16px;
 }
 
+.intro-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
 h2 {
-  margin: 0 0 6px;
+  margin: 0;
   font-size: 18px;
   font-weight: 700;
+}
+
+.intro-head .el-button {
+  flex: none;
 }
 
 .intro p,
