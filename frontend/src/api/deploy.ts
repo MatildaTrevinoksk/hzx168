@@ -4,7 +4,6 @@ import type {
   DeployTarget,
   HostedAccount,
   OwnerType,
-  PlatformGrantPayload,
   QrHostSession,
   TeamDeployPlatform,
 } from '@/types'
@@ -21,19 +20,6 @@ export async function updateAdminPlatform(
 ): Promise<AdminDeployPlatform> {
   const { data } = await http.put(`/admin/deploy-platforms/${code}`, payload)
   return unwrap(data)
-}
-
-export async function fetchUserPlatformGrants(id: number): Promise<PlatformGrantPayload> {
-  const { data } = await http.get(`/admin/users/${id}/platform-grants`)
-  return unwrap<PlatformGrantPayload>(data)
-}
-
-export async function updateUserPlatformGrants(
-  id: number,
-  platforms: string[],
-): Promise<PlatformGrantPayload> {
-  const { data } = await http.put(`/admin/users/${id}/platform-grants`, { platforms })
-  return unwrap<PlatformGrantPayload>(data)
 }
 
 export async function fetchTeamPlatforms(): Promise<TeamDeployPlatform[]> {
@@ -126,3 +112,4 @@ export async function bindNetlifySite(
 export async function deleteDeployLink(id: number): Promise<void> {
   await http.delete(`/team/deploy-links/${id}`)
 }
+

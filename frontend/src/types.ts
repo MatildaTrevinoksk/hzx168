@@ -32,6 +32,7 @@ export interface PublicUser {
   welcomeAvatar?: string
   welcomeAvatarThumb?: string
   welcomeAvatarOriginal?: string
+  /** 历史授权记录，访问控制已不再使用 */
   platformGrants?: string[]
   balanceUsdt?: number
   balanceCny?: number
@@ -73,6 +74,9 @@ export interface PublicProfile {
   avatarOriginal?: string
   chatSlug: string
   chatUrl: string
+  /** 话务页随机码与完整登录地址（后端生成） */
+  operatorCode?: string
+  operatorUrl?: string
   embedCode: string
 }
 
@@ -93,6 +97,9 @@ export interface Agent {
   status: AccountStatus
   chatSlug: string
   chatUrl: string
+  /** 话务页随机码与完整登录地址（后端生成） */
+  operatorCode?: string
+  operatorUrl?: string
   embedCode: string
   chatDomain?: string
   lastLoginAt?: string | null
@@ -312,6 +319,19 @@ export interface TeamDomain {
   agentUsername?: string
   chatUrl?: string
   chatSlug?: string
+  source?: 'legacy' | 'pool'
+  entryHost?: string
+  useForTeam?: boolean
+  shared?: boolean
+  auto?: boolean
+}
+
+export interface TeamAgentLink {
+  agentId: number
+  agentName: string
+  agentUsername: string
+  chatUrl: string
+  preheatUrl?: string
 }
 
 export type PlatformCode = 'qwen' | 'doubao'
@@ -328,16 +348,7 @@ export interface AdminDeployPlatform {
   appSecret?: string
 }
 
-export interface TeamPlatformGrant {
-  platform: string
-  name: string
-  grantedAt: string
-}
 
-export interface PlatformGrantPayload {
-  list: TeamPlatformGrant[]
-  platforms: string[]
-}
 
 export interface TeamDeployPlatform {
   code: string
@@ -413,3 +424,5 @@ export interface DeployLink {
 }
 
 export type DeployPublishStatus = 'idle' | 'publishing' | 'published' | 'failed'
+
+

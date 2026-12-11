@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || '/var/www/huazhixiao/uploads';
-const PUBLIC_ORIGIN = (process.env.PUBLIC_ORIGIN || 'https://hzx168.cc').replace(/\/$/, '');
+const PUBLIC_ORIGIN = (process.env.PUBLIC_ORIGIN || 'https://hzx188.cc').replace(/\/$/, '');
 const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp'];
 const VARIANT_RE = /_(t|m)\.webp$/i;
 const VARIANTS = {

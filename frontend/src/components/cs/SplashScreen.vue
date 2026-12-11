@@ -20,7 +20,7 @@ const gone = ref(false)
 const progress = ref(8)
 const label = ref('安全连接中…')
 const startedAt = Date.now()
-const MIN_MS = 3000
+const MIN_MS = 1500
 
 const titleText = computed(() => props.title?.trim() || props.watermark.trim())
 const mark = computed(() => initialOf(titleText.value) || '客')

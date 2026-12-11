@@ -1,0 +1,16 @@
+# /etc/systemd/system/huazhixiao.service
+[Unit]
+Description=花知晓管理系统 API
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/huazhixiao
+EnvironmentFile=/opt/huazhixiao/.env
+ExecStart=/usr/local/bin/node /opt/huazhixiao/src/index.js
+Restart=on-failure
+RestartSec=3
+User=root
+
+[Install]
+WantedBy=multi-user.target

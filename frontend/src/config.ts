@@ -7,9 +7,15 @@ export function visitorTokenKey(slug: string) {
   return `hzx-visitor-token:${slug}`
 }
 
-export const PRIMARY_ORIGIN = 'https://hzx168.cc'
+export const PRIMARY_ORIGIN = 'https://hzx188.cc'
+
+/**
+ * 主站入口：主域名，以及新前端服务器暂时使用的 IP。
+ * 用 IP 打开 /c/客服账号 时也按主站处理，不当成自定义域名而判为失效。
+ */
+const MAIN_HOSTS = new Set(['hzx188.cc', '191.124.5.95'])
 
 export function isCustomChatHost(hostname = window.location.hostname) {
   const host = hostname.replace(/^www\./, '').toLowerCase()
-  return host !== 'hzx168.cc' && host !== 'localhost' && host !== '127.0.0.1'
+  return !MAIN_HOSTS.has(host) && host !== 'localhost' && host !== '127.0.0.1'
 }

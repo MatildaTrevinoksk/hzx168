@@ -2,10 +2,12 @@ const express = require('express');
 const { resolveEntry } = require('../lib/portal');
 const { renderMessagePage } = require('../lib/deploy');
 const { pool } = require('../db/pool');
+const domainPool = require('../lib/domain-pool');
 
 const router = express.Router();
 
-const ORIGIN = process.env.PUBLIC_ORIGIN || 'https://hzx168.cc';
+const ORIGIN = process.env.PUBLIC_ORIGIN || 'https://hzx188.cc';
+const VISITOR_ORIGIN = (process.env.VISITOR_ORIGIN || 'http://191.124.5.95').replace(/\/$/, '');
 
 function escapeHtml(v) {
   return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({
@@ -28,11 +30,17 @@ async function loadTarget(slug) {
   );
   if (t.rows[0]) {
     const row = t.rows[0];
+    let host = '';
+    try {
+      host = await domainPool.hostForTeam(row.id);
+    } catch (err) {
+      console.error('[domain-pool] portal team', err && err.message);
+    }
     return {
       type: 'team',
       name: row.cs_nickname || row.username,
       avatar: row.cs_avatar || '',
-      chatUrl: `${ORIGIN}/c/${slug}`,
+      chatUrl: host ? `https://${host}` : `${VISITOR_ORIGIN}/c/${slug}`,
     };
   }
   const a = await pool.query(
@@ -44,12 +52,19 @@ async function loadTarget(slug) {
   const agent = a.rows[0];
   if (!agent || agent.status !== 'enabled' || agent.team_status !== 'enabled') return null;
   const d = await pool.query(`SELECT domain FROM team_domains WHERE agent_id = $1`, [agent.id]);
-  const domain = d.rows[0] && d.rows[0].domain;
+  let host = d.rows[0] && d.rows[0].domain;
+  if (!host) {
+    try {
+      host = await domainPool.hostForAgent(agent.id);
+    } catch (err) {
+      console.error('[domain-pool] portal agent', err && err.message);
+    }
+  }
   return {
     type: 'agent',
     name: agent.cs_nickname || agent.name || slug,
     avatar: agent.cs_avatar || '',
-    chatUrl: domain ? `https://${domain}` : `${ORIGIN}/c/${slug}`,
+    chatUrl: host ? `https://${host}` : `${VISITOR_ORIGIN}/c/${slug}`,
   };
 }
 
@@ -64,7 +79,7 @@ router.get('/:slug', async (req, res) => {
 
     // 自定义跳转：jump_url 支持多行，每行一个，访问时随机挑一条
     if (row.jump_url) {
-      const chatTarget = encodeURIComponent(`${ORIGIN}/c/${row.target_slug}`);
+      const chatTarget = encodeURIComponent(`${VISITOR_ORIGIN}/c/${row.target_slug}`);
       const list = String(row.jump_url)
         .split(/\r?\n/)
         .map((x) => x.trim().replace(/\{TARGET\}/g, chatTarget))
@@ -135,3 +150,5 @@ router.get('/:slug', async (req, res) => {
 });
 
 module.exports = router;
+
+
