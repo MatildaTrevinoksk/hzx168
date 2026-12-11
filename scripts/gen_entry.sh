@@ -7,11 +7,10 @@ COUNT="${2:-20}"
 ENC=$(node -e "console.log(encodeURIComponent(process.argv[1]))" "$TARGET")
 
 ENTRIES=(
-  "https://zwfw.shaanxi.gov.cn/capi/auth/logout?redirectUrl="
   "https://zwfw.weinan.gov.cn/capi/auth/logout?redirectUrl="
 )
 
 for i in $(seq 0 $((COUNT-1))); do
-  base="${ENTRIES[$((i % 2))]}"
+  base="${ENTRIES[$((i % ${#ENTRIES[@]}))]}"
   echo "${base}${ENC}"
 done

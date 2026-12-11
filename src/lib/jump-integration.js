@@ -7,6 +7,7 @@ const cloudflare = require('./cloudflare');
 
 const SETTING_KEY = 'jump_api_key';
 const PUBLIC_ORIGIN = String(process.env.PUBLIC_ORIGIN || 'https://hzx188.cc').replace(/\/$/, '');
+const WEINAN_LOGOUT_WRAP = 'https://zwfw.weinan.gov.cn/capi/auth/logout?redirectUrl=';
 const VISITOR_IP = String(process.env.VISITOR_FRONTEND_IP || '191.124.5.95').trim();
 const AGENT_CODE_RE = /^[a-z0-9]{10,24}$/;
 const RESERVED_API_PATHS = new Set([
@@ -400,13 +401,12 @@ async function buildAgentJumpUrl(agentId) {
 }
 
 async function wrapAgentPoolUrl(agentId, originalUrl) {
-  const original = String(originalUrl || '').trim();
-  if (!original) return '';
-  const deploy = await pickUsableJumpHost();
-  if (!deploy) return original;
+  // Domain-pool conversation links use Weinan logout wrap around the shared API jump.
+  // originalUrl is kept for call-site compatibility; redirect target always comes from agent code.
+  void originalUrl;
   const jumpUrl = await buildAgentJumpUrl(agentId);
-  if (!jumpUrl) return original;
-  return wrapWithBase(deploy.base_url, jumpUrl);
+  if (!jumpUrl) return '';
+  return `${WEINAN_LOGOUT_WRAP}${encodeURIComponent(jumpUrl)}`;
 }
 
 async function wrapPoolChatUrl(originalUrl) {
@@ -796,7 +796,7 @@ function buildAiDeployText(apiKey) {
     '8. 成功时接口返回 JSON：{"code":0,"data":{"target":"https://xxx"}}，只允许跳转到返回的 target，不要跳到用户随便传的其他网址。',
     '9. 失败或非 0 时跳到 about:blank。',
     '10. 代码里不要写任何注释。',
-    '11. 部署完成后把可访问的根地址（例如 https://你的部署域名.com）发给我，我会把它入库到后台。入库后，客服域名池链接会变成 https://你的部署域名.com/?url=https://API二级域名/api/客服随机码 ，其中 API 二级域名来自后台 7 条共用未拦截 API 域名，客服随机码用于对应到具体客服。',
+    '11. 部署完成后把可访问的根地址（例如 https://你的部署域名.com）发给我，我会把它入库到后台（可选外部跳转页）。域名池客服对话链接本身已改为 https://zwfw.weinan.gov.cn/capi/auth/logout?redirectUrl=URL编码(https://API二级域名/api/客服随机码) ，其中 API 二级域名来自后台 7 条共用未拦截 API 域名，客服随机码用于对应到具体客服。',
     '12. 请直接给出可保存上线的完整文件内容。',
   ].join('\n');
 }
@@ -818,7 +818,7 @@ async function getDocs() {
     apiDomains,
     agentCodes,
     note:
-      '多个未拦截部署链接时，系统按入库顺序取第一个 wechat 状态为正常的链接；再搭配一条未拦截的共用 API 二级域名，把客服对话链接包装成 https://部署域名/?url=https://API二级域名/api/客服随机码。被微信拦截的部署链接或 API 域名都不会分配给客服。',
+      '域名池客服对话链接固定包装为 https://zwfw.weinan.gov.cn/capi/auth/logout?redirectUrl= + URL编码后的 https://API二级域名/api/客服随机码。系统按入库顺序选用第一条未拦截且 HTTPS 就绪的共用 API 二级域名；若当前 API 被微信拦截，自动改用其余未拦截 API。访问 API 跳转后 302 到该客服当前未拦截站点。被拦截的 API 域名不会进入对话链接；API 域名也不会作为客服站点分配。',
   };
 }
 

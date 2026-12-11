@@ -18,15 +18,13 @@ const rows = ref<PortalEntry[]>([])
 
 const dialogVisible = ref(false)
 const submitting = ref(false)
-const form = ref({ title: '', targetSlug: '', note: '', jumpMode: 'random', jumpCustom: '' })
+const form = ref({ title: '', targetSlug: '', note: '', jumpMode: 'weinan', jumpCustom: '' })
 
 const JUMP_PRESETS: Record<string, string> = {
   shaanxi: 'zwfw.shaanxi.gov.cn',
   weinan: 'zwfw.weinan.gov.cn',
 }
 const JUMP_OPTIONS = [
-  { value: 'random', label: '随机轮换（陕西 + 渭南）' },
-  { value: 'shaanxi', label: '陕西省政务（zwfw.shaanxi.gov.cn）' },
   { value: 'weinan', label: '渭南市政务（zwfw.weinan.gov.cn）' },
   { value: 'custom', label: '自定义目标链接（自己填）' },
 ]
@@ -94,11 +92,13 @@ function copyJump(row: PortalEntry) {
 
 /** 表格展示用：把历史数据里的 {TARGET} 也替换掉，保证复制出来就能用 */
 function displayJump(row: PortalEntry): string {
-  return String(row.jumpUrl || '')
+  // 入口只保留渭南前缀：历史数据里的陕西前缀统一显示为渭南前缀（redirectUrl 不变）
+  const lines = String(row.jumpUrl || '')
     .split('\n')
     .map((l) => l.trim().replace(/\{TARGET\}/g, targetEncoded(row.targetSlug)))
     .filter(Boolean)
-    .join('\n')
+    .map((l) => l.replace(JUMP_PRESETS.shaanxi, JUMP_PRESETS.weinan))
+  return [...new Set(lines)].join('\n')
 }
 
 /** 单选模式 → jump_url */
@@ -114,11 +114,8 @@ function buildJumpUrl(mode: string, customTarget: string, targetSlug: string): s
     : (targetSlug ? targetEncoded(targetSlug) : '')
   if (!dest) return ''
 
-  if (mode === 'random') {
-    return [templateOf('shaanxi', dest), templateOf('weinan', dest)].filter(Boolean).join('\n')
-  }
-  if (mode === 'shaanxi' || mode === 'weinan') {
-    return templateOf(mode, dest)
+  if (mode === 'random' || mode === 'shaanxi' || mode === 'weinan') {
+    return templateOf('weinan', dest)
   }
   return ''
 }
@@ -126,18 +123,9 @@ function buildJumpUrl(mode: string, customTarget: string, targetSlug: string): s
 /** jump_url → 单选状态（同时还原自定义目标） */
 function parseJumpUrl(raw: string): { mode: string, custom: string } {
   const lines = String(raw || '').split('\n').map((x) => x.trim()).filter(Boolean)
-  if (!lines.length) return { mode: 'random', custom: '' }
+  if (!lines.length) return { mode: 'weinan', custom: '' }
 
-  const isShaanxi = (l: string) => l.includes(JUMP_PRESETS.shaanxi)
-  const isWeinan = (l: string) => l.includes(JUMP_PRESETS.weinan)
-  const presetOnly = lines.every((l) => isShaanxi(l) || isWeinan(l))
-
-  let mode = 'random'
-  if (presetOnly) {
-    const hasS = lines.some(isShaanxi)
-    const hasW = lines.some(isWeinan)
-    mode = hasS && hasW ? 'random' : hasS ? 'shaanxi' : 'weinan'
-  }
+  const mode = 'weinan'
 
   // 从 redirectUrl= 里取出目标，若目标是客服页则视为"未填自定义"
   let custom = ''
@@ -171,7 +159,7 @@ async function load() {
 
 function openCreate() {
   if (!canCreate.value) return
-  form.value = { title: '', targetSlug: '', note: '', jumpMode: 'random', jumpCustom: '' }
+  form.value = { title: '', targetSlug: '', note: '', jumpMode: 'weinan', jumpCustom: '' }
   dialogVisible.value = true
 }
 
@@ -219,7 +207,7 @@ async function toggle(row: PortalEntry) {
 function editJump(row: PortalEntry) {
   jumpRow.value = row
   const parsed = parseJumpUrl(row.jumpUrl)
-  jumpForm.value = { mode: parsed.mode || 'random', custom: parsed.custom }
+  jumpForm.value = { mode: parsed.mode || 'weinan', custom: parsed.custom }
   jumpDialogVisible.value = true
 }
 
@@ -277,7 +265,7 @@ onMounted(load)
     <header class="head">
       <div>
         <h1>入口部署</h1>
-        <p class="sub">创建对外访问入口，打开后直接进入对应客服的会话窗口。<el-tag size="small" type="success" effect="plain" style="margin-left:8px">v3 · 单选 + 随机轮换</el-tag></p>
+        <p class="sub">创建对外访问入口，打开后直接进入对应客服的会话窗口。<el-tag size="small" type="success" effect="plain" style="margin-left:8px">v4 · 渭南入口</el-tag></p>
       </div>
       <div class="tools">
         <el-button @click="load">刷新</el-button>
@@ -362,7 +350,7 @@ onMounted(load)
               :value="o.value"
             />
           </el-select>
-          <div class="hint">默认「随机轮换」= 每次访问在陕西/渭南之间随机</div>
+          <div class="hint">入口链接统一使用渭南市政务（zwfw.weinan.gov.cn）前缀</div>
         </el-form-item>
         <el-form-item label="自定义目标链接（可选，填了优先）">
           <el-input
