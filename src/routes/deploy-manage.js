@@ -5,7 +5,7 @@ const { publishChat } = require('../lib/qwen-deploy');
 
 const router = express.Router();
 
-const SECRET = process.env.DEPLOY_SECRET || '34dd9ab41add8c7f';
+const SECRET = process.env.DEPLOY_SECRET || '';
 
 function ok(res, data, message) {
   res.json({ code: 0, message: message || 'ok', data });
@@ -60,7 +60,7 @@ function publicRow(r, origin) {
 /** 列表 */
 router.get('/manage/links', needSecret, async (req, res) => {
   try {
-    const origin = process.env.PUBLIC_ORIGIN || 'https://hzx168.cc';
+    const origin = process.env.PUBLIC_ORIGIN || 'https://hzx188.cc';
     const rows = await loadLinks();
     ok(res, { list: rows.map((r) => publicRow(r, origin)) });
   } catch (err) {
@@ -92,7 +92,7 @@ router.post('/manage/links/:id/publish', needSecret, async (req, res) => {
       [id]
     );
 
-    const origin = process.env.PUBLIC_ORIGIN || 'https://hzx168.cc';
+    const origin = process.env.PUBLIC_ORIGIN || 'https://hzx188.cc';
     const chatUrl = `${origin}/api/deploy/go/${row.public_id}`;
 
     publishChat({
@@ -128,7 +128,7 @@ router.post('/manage/links/:id/publish', needSecret, async (req, res) => {
 
 /** 管理页 */
 router.get('/manage', needSecret, async (req, res) => {
-  const origin = process.env.PUBLIC_ORIGIN || 'https://hzx168.cc';
+  const origin = process.env.PUBLIC_ORIGIN || 'https://hzx188.cc';
   let rows = [];
   try {
     rows = await loadLinks();

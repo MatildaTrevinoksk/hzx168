@@ -13,7 +13,6 @@ import {
 } from '@/api/portal'
 
 const loading = ref(false)
-const enabled = ref(false)
 const targets = ref<PortalTarget[]>([])
 const rows = ref<PortalEntry[]>([])
 
@@ -155,13 +154,12 @@ function parseJumpUrl(raw: string): { mode: string, custom: string } {
   return { mode, custom }
 }
 
-const canCreate = computed(() => enabled.value && targets.value.length > 0)
+const canCreate = computed(() => targets.value.length > 0)
 
 async function load() {
   loading.value = true
   try {
     const [ov, list] = await Promise.all([fetchPortalOverview(), fetchPortalEntries()])
-    enabled.value = ov.enabled
     targets.value = ov.targets
     rows.value = list.list
   } catch (e: any) {
@@ -294,16 +292,6 @@ onMounted(load)
         <el-button type="primary" :disabled="!canCreate" @click="openCreate">新建入口</el-button>
       </div>
     </header>
-
-    <el-alert
-      v-if="!enabled"
-      type="warning"
-      :closable="false"
-      show-icon
-      title="尚未开通入口部署权限"
-      description="请联系超级管理员在「入口部署授权」中为你的团队开启。"
-      class="tip"
-    />
 
     <el-table v-loading="loading" :data="rows" empty-text="还没有入口" @selection-change="onSelectionChange">
       <el-table-column type="selection" width="46" />
@@ -463,3 +451,4 @@ h1 { font-size: 18px; margin: 0 0 6px; }
   flex-wrap: wrap;
 }
 </style>
+

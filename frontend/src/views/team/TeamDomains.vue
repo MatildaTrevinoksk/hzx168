@@ -15,6 +15,10 @@ const picks = ref<Record<string, number | null>>({})
 
 const agents = computed(() => team.agents)
 
+function fixedOnly(list: TeamDomain[]) {
+  return list.filter((item) => item.source !== 'pool')
+}
+
 function assignedAgentId(domain: string) {
   return domains.value.find((item) => item.domain === domain)?.agentId ?? null
 }
@@ -23,16 +27,20 @@ function otherDomainOf(agentId: number, current: string) {
   return domains.value.find((item) => item.agentId === agentId && item.domain !== current)?.domain || ''
 }
 
+function remember(list: TeamDomain[]) {
+  const next: Record<string, number | null> = {}
+  for (const item of list) next[item.domain] = item.agentId
+  picks.value = next
+}
+
 async function load() {
   loading.value = true
   unavailable.value = ''
   try {
     if (!team.agents.length) await team.loadAgents().catch(() => {})
-    const list = await teamApi.fetchDomains()
+    const list = fixedOnly(await teamApi.fetchDomains())
     domains.value = list
-    const next: Record<string, number | null> = {}
-    for (const item of list) next[item.domain] = item.agentId
-    picks.value = next
+    remember(list)
   } catch (error) {
     const message = error instanceof Error ? error.message : '加载失败'
     unavailable.value = message.includes('404') || message.includes('Not Found') || message.includes('找不到')
@@ -49,33 +57,22 @@ async function assign(domain: string, agentId: number | null) {
   if (current === agentId) return
   if (agentId != null) {
     const occupied = otherDomainOf(agentId, domain)
-    if (occupied) {
-      try {
-        await ElMessageBox.confirm(
-          `该客服已绑定 ${occupied}，确定改绑到 ${domain}？原域名将空出，对话入口改为 https://${domain}。`,
-          '改绑域名',
-          { type: 'warning', confirmButtonText: '改绑', cancelButtonText: '取消' },
-        )
-      } catch {
-        picks.value[domain] = current
-        return
-      }
-    } else {
-      try {
-        await ElMessageBox.confirm(
-          `分配后，该客服的对话入口将改为 https://${domain}，原来的 hzx168.cc 链接会失效且不跳转。确定分配？`,
-          '分配域名',
-          { type: 'warning', confirmButtonText: '分配', cancelButtonText: '取消' },
-        )
-      } catch {
-        picks.value[domain] = current
-        return
-      }
+    const occupiedText = `该客服已绑定 ${occupied}，确定改绑到 ${domain}？原域名将空出，对话入口改为 https://${domain}。`
+    const freshText = `分配后，该客服的对话入口将改为 https://${domain}，原来的 hzx168.cc 链接会失效且不跳转。确定分配？`
+    try {
+      await ElMessageBox.confirm(occupied ? occupiedText : freshText, occupied ? '改绑域名' : '分配域名', {
+        type: 'warning',
+        confirmButtonText: occupied ? '改绑' : '分配',
+        cancelButtonText: '取消',
+      })
+    } catch {
+      picks.value[domain] = current
+      return
     }
   } else {
     try {
       await ElMessageBox.confirm(
-        `取消分配后，该客服的对话链接将恢复为原来的 hzx168.cc 地址。确定取消？`,
+        '取消分配后，该客服的对话链接将恢复为原来的 hzx168.cc 地址。确定取消？',
         '取消分配',
         { type: 'warning', confirmButtonText: '取消分配', cancelButtonText: '返回' },
       )
@@ -86,11 +83,11 @@ async function assign(domain: string, agentId: number | null) {
   }
   savingDomain.value = domain
   try {
-    domains.value = await teamApi.assignDomain({ domain, agentId })
-    const next: Record<string, number | null> = { ...picks.value }
-    for (const item of domains.value) next[item.domain] = item.agentId
-    picks.value = next
+    const list = fixedOnly(await teamApi.assignDomain({ domain, agentId }))
+    domains.value = list
+    remember(list)
     await team.loadAgents().catch(() => {})
+    await team.loadProfile().catch(() => {})
     ElMessage.success(agentId != null ? '已分配' : '已取消分配')
   } catch (error) {
     picks.value[domain] = current
@@ -116,20 +113,20 @@ onMounted(load)
 <template>
   <div class="page">
     <div class="intro">
-      <h2>我的域名</h2>
+      <h2>固定链接</h2>
       <p>把已解析到本系统的域名分配给客服后，对话入口改为该域名根地址，例如 https://ywbpkj.top，不再带 /c/账号。原来的 hzx168.cc 对话链接会失效且不跳转；取消分配后恢复原链接。一个域名只能分给一名客服，每名客服也只能绑一个。</p>
     </div>
 
     <el-alert v-if="unavailable" type="warning" :closable="false" :title="unavailable" class="banner" />
 
     <el-card v-loading="loading" shadow="never" class="card">
-      <el-table v-if="domains.length" :data="domains" empty-text="暂无可用域名">
+      <el-table v-if="domains.length" :data="domains" empty-text="暂无固定域名" row-key="domain">
         <el-table-column label="域名" min-width="180">
           <template #default="{ row }">
             <div class="domain">{{ row.domain }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="分配给客服" min-width="220">
+        <el-table-column label="分配给" min-width="220">
           <template #default="{ row }">
             <el-select
               :model-value="picks[row.domain] ?? null"
@@ -159,7 +156,7 @@ onMounted(load)
           </template>
         </el-table-column>
       </el-table>
-      <div v-else-if="!loading && !unavailable" class="empty">暂无可用域名</div>
+      <div v-else-if="!loading && !unavailable" class="empty">暂无固定域名</div>
     </el-card>
   </div>
 </template>

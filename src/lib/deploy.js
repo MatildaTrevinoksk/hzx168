@@ -7,6 +7,7 @@ const qwen = require('./qwen');
 const qwenDeploy = require('./qwen-deploy');
 const qwenApp = require('./qwen-app');
 const QRCode = require('qrcode');
+const { isOpenPlatform } = require('./platform-access');
 
 const PLATFORMS = ['netlify'];
 const PLATFORM_NAMES = { netlify: 'Netlify' };
@@ -17,7 +18,7 @@ function isPlatform(value) {
 }
 
 function publicOrigin() {
-  return String(PUBLIC_ORIGIN || 'https://hzx168.cc').replace(/\/$/, '');
+  return String(PUBLIC_ORIGIN || 'https://hzx188.cc').replace(/\/$/, '');
 }
 
 function embedUrl(publicId) {
@@ -194,28 +195,22 @@ async function listTeamGrants(teamId) {
   return rows;
 }
 
-async function hasGrant(teamId, platform) {
-  const { rows } = await pool.query(
-    `SELECT g.id
-       FROM team_platform_grants g
-       JOIN deploy_platforms p ON p.code = g.platform
-      WHERE g.team_id = $1
-        AND g.platform = $2
-        AND p.status = 'enabled'`,
-    [teamId, platform]
-  );
-  return Boolean(rows[0]);
+/** 接口是否可用。只看接口记录是否启用，不再查 team_platform_grants。 */
+async function hasGrant(_teamId, platform) {
+  const row = await getPlatform(platform);
+  return isOpenPlatform(row);
 }
 
-async function grantedPlatformSet(teamId) {
-  const rows = await listTeamGrants(teamId);
+async function grantedPlatformSet() {
+  const rows = await listPlatforms();
   const set = new Set();
   for (const row of rows) {
-    if (row.platform_status === 'enabled') set.add(row.platform);
+    if (isOpenPlatform(row)) set.add(row.code);
   }
   return set;
 }
 
+/** 写入历史授权表。当前没有任何路由调用，访问控制也不再读取这些行。 */
 async function replaceTeamGrants(teamId, platforms, grantedBy) {
   const unique = [...new Set((platforms || []).filter((item) => isPlatform(item)))];
   if ((platforms || []).some((item) => !isPlatform(item))) {
@@ -253,7 +248,7 @@ async function replaceTeamGrants(teamId, platforms, grantedBy) {
 async function requireTeamGrant(teamId, platform) {
   if (!isPlatform(platform)) return { error: 400, message: '接口类型不正确' };
   const ok = await hasGrant(teamId, platform);
-  if (!ok) return { error: 403, message: '没有该接口权限' };
+  if (!ok) return { error: 403, message: '该接口已停用' };
   return { ok: true };
 }
 
@@ -637,7 +632,7 @@ async function confirmSession(ticket, input) {
     return { error: 400, message: '二维码已失效' };
   }
   const grant = await requireTeamGrant(row.team_id, row.platform);
-  if (grant.error) return { error: 403, message: '该团队已失去接口权限' };
+  if (grant.error) return grant;
 
   const accountName = typeof input.accountName === 'string' ? input.accountName.trim() : '';
   const displayName = typeof input.displayName === 'string' ? input.displayName.trim() : accountName;
@@ -1174,7 +1169,7 @@ async function resolvePublicLink(publicId) {
   if (row.status !== 'published') return { error: 404, message: '部署链接已停用' };
   if (row.account_status !== 'enabled') return { error: 403, message: '托管账号已停用' };
   const granted = await hasGrant(row.team_id, row.platform);
-  if (!granted) return { error: 403, message: '该团队已失去接口权限' };
+  if (!granted) return { error: 403, message: '该接口已停用' };
   return { row };
 }
 
@@ -1274,8 +1269,8 @@ function renderLandingPage(res, row) {
         <dt>运营主体</dt><dd>花知晓客服中心</dd>
         <dt>服务时间</dt><dd>每日 09:00 – 22:00</dd>
         <dt>响应时效</dt><dd>工作时段内平均 1 分钟内响应</dd>
-        <dt>服务邮箱</dt><dd>service@hzx168.cc</dd>
-        <dt>官方网站</dt><dd><a href="https://hzx168.cc/">hzx168.cc</a></dd>
+        <dt>服务邮箱</dt><dd>service@hzx188.cc</dd>
+        <dt>官方网站</dt><dd><a href="https://hzx188.cc/">hzx188.cc</a></dd>
       </dl>
     </div>
   </main>

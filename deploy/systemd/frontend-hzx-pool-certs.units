@@ -1,0 +1,24 @@
+# /etc/systemd/system/hzx-pool-certs.service
+[Unit]
+Description=Install huazhixiao pool TLS certificates on visitor frontend
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/hzx-pool-sync.env
+WorkingDirectory=/opt/hzx-pool-sync
+ExecStart=/usr/local/bin/node /opt/hzx-pool-sync/scripts/install-pool-certs.js
+Nice=10
+
+# /etc/systemd/system/hzx-pool-certs.timer
+[Unit]
+Description=Run pool cert install about once a minute
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=hzx-pool-certs.service
+
+[Install]
+WantedBy=timers.target

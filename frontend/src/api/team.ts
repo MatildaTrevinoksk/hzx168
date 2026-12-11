@@ -9,6 +9,7 @@ import type {
   TeamProfile,
   UploadResult,
   IpBlacklistItem,
+  TeamAgentLink,
   TeamDomain,
 } from '@/types'
 import { http, unwrap } from '@/api/http'
@@ -130,12 +131,33 @@ export async function removeIpBlacklist(id: number): Promise<void> {
 }
 
 
-export async function fetchDomains(): Promise<TeamDomain[]> {
-  const { data } = await http.get('/team/domains')
-  return unwrap<{ list: TeamDomain[] }>(data).list
+function readDomainPage(data: { code: number; data: { list: TeamDomain[]; agentLinks?: TeamAgentLink[] | null } }) {
+  const payload = unwrap(data)
+  return {
+    list: payload.list,
+    agentLinks: Array.isArray(payload.agentLinks) ? payload.agentLinks : null,
+  }
 }
 
-export async function assignDomain(payload: { domain: string; agentId: number | null }): Promise<TeamDomain[]> {
+export async function fetchTeamDomains(): Promise<{ list: TeamDomain[]; agentLinks: TeamAgentLink[] | null }> {
+  const { data } = await http.get('/team/domains')
+  return readDomainPage(data)
+}
+
+export async function refreshTeamDomains(): Promise<{ list: TeamDomain[]; agentLinks: TeamAgentLink[] | null }> {
+  const { data } = await http.post('/team/domains/refresh', undefined, { timeout: 90_000 })
+  return readDomainPage(data)
+}
+
+export async function fetchDomains(): Promise<TeamDomain[]> {
+  return (await fetchTeamDomains()).list
+}
+
+export async function assignDomain(payload: {
+  domain: string
+  agentId: number | null
+  useForTeam?: boolean
+}): Promise<TeamDomain[]> {
   const { data } = await http.patch('/team/domains', payload)
   return unwrap<{ list: TeamDomain[] }>(data).list
 }

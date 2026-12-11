@@ -791,6 +791,8 @@ const reserveTip = computed(() => {
       @reject="voiceCall.reject()"
       @hangup="voiceCall.hangup()"
       @toggle-mute="voiceCall.toggleMute()"
+      :mic-blocked="voiceCall.micBlocked.value"
+      @retry-mic="voiceCall.retryMicrophone()"
     />
   </div>
 </template>

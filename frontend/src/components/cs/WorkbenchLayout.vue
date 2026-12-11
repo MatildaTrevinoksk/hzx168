@@ -11,6 +11,8 @@ type MenuItem = { path?: string; label: string; icon: Component; children?: Menu
 
 const props = defineProps<{
   menus: MenuItem[]
+  /** 话务页：不显示侧栏和菜单按钮，只保留会话内容 */
+  hideSidebar?: boolean
   storageKey: string
   displayName: string
   roleLabel: string
@@ -58,7 +60,7 @@ function toggleCollapse() {
 
 <template>
   <div class="layout">
-    <aside class="side" :class="{ collapsed }">
+    <aside v-if="!hideSidebar" class="side" :class="{ collapsed }">
       <div class="side-inner">
         <div class="brand">
           <LogoMark compact />
@@ -141,7 +143,7 @@ function toggleCollapse() {
 
     <div class="main">
       <header class="bar">
-        <el-button class="menu-btn" text @click="drawer = true">
+        <el-button v-if="!hideSidebar" class="menu-btn" text @click="drawer = true">
           <el-icon :size="20"><Menu /></el-icon>
         </el-button>
         <div class="bar-title">{{ pageTitle }}</div>
@@ -155,7 +157,7 @@ function toggleCollapse() {
       </section>
     </div>
 
-    <el-drawer v-model="drawer" direction="ltr" size="240px" :with-header="false" class="side-drawer">
+    <el-drawer v-if="!hideSidebar" v-model="drawer" direction="ltr" size="240px" :with-header="false" class="side-drawer">
       <div class="side drawer-side">
         <div class="side-inner">
           <div class="brand">

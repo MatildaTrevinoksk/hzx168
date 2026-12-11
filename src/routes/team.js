@@ -1,10 +1,11 @@
+const crypto = require('crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const multer = require('multer');
 const { pool } = require('../db/pool');
 const { required, requireRole, publicUser } = require('../middleware/auth');
 const {
-  teamPublicProfile,
+  teamPublicProfileResolved,
   publicAgent,
   publicAgentsResolved,
   publicAgentResolved,
@@ -37,7 +38,12 @@ const {
 const { normalizeIp, isValidIp } = require('../lib/geo');
 const { broadcast, isAgentOnline, isVisitorOnline, closeAgentSockets } = require('../ws');
 
+const domainPool = require('../lib/domain-pool');
 const router = express.Router();
+
+function newOperatorCode() {
+  return crypto.randomBytes(9).toString('base64url');
+}
 router.use(required, requireRole('user'));
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 200 * 1024 * 1024 } });
 
@@ -59,7 +65,7 @@ function validName(value) {
 
 router.get('/profile', async (req, res) => {
   const enabledCount = await countEnabledAgents(req.user.id);
-  const profile = teamPublicProfile(req.user);
+  const profile = await teamPublicProfileResolved(req.user);
   res.json({
     code: 0,
     data: {
@@ -108,7 +114,7 @@ router.patch('/profile', async (req, res) => {
   res.json({
     code: 0,
     message: '已更新',
-    data: { ...publicUser(req.user), ...teamPublicProfile(req.user), enabledAgentCount: enabledCount },
+    data: { ...publicUser(req.user), ...(await teamPublicProfileResolved(req.user)), enabledAgentCount: enabledCount },
   });
 });
 
@@ -157,10 +163,10 @@ router.post('/agents', async (req, res) => {
     }
     const hash = await bcrypt.hash(password, 12);
     const { rows } = await client.query(
-      `INSERT INTO agents (team_id, username, password_hash, name, chat_slug)
-       VALUES ($1, $2, $3, $4, $2)
+      `INSERT INTO agents (team_id, username, password_hash, name, chat_slug, operator_code)
+       VALUES ($1, $2, $3, $4, $2, $5)
        RETURNING *`,
-      [team.id, username, hash, name.trim()]
+      [team.id, username, hash, name.trim(), newOperatorCode()]
     );
     await client.query('COMMIT');
     res.status(201).json({ code: 0, message: '客服已创建', data: await publicAgentResolved(rows[0]) });
@@ -439,15 +445,40 @@ router.delete('/ip-blacklist/:id', async (req, res) => {
 
 router.get('/domains', async (req, res) => {
   const list = await listTeamDomains(req.user.id);
-  res.json({ code: 0, data: { list } });
+  let agentLinks = [];
+  try {
+    agentLinks = await domainPool.listAgentLinks(req.user.id);
+  } catch (err) {
+    console.error('[domain-pool] agent links', err && err.message);
+  }
+  res.json({ code: 0, data: { list, agentLinks } });
+});
+
+router.post('/domains/refresh', async (req, res) => {
+  try {
+    await domainPool.refreshNow();
+  } catch (err) {
+    console.error('[domain-pool] refresh', err && err.message);
+    return res.status(500).json({ code: 500, message: '检测失败，请稍后再试' });
+  }
+  const list = await listTeamDomains(req.user.id);
+  let agentLinks = [];
+  try {
+    agentLinks = await domainPool.listAgentLinks(req.user.id);
+  } catch (err) {
+    console.error('[domain-pool] agent links', err && err.message);
+  }
+  res.json({ code: 0, data: { list, agentLinks } });
 });
 
 router.patch('/domains', async (req, res) => {
   const domain = req.body && req.body.domain;
-  const agentId = req.body ? req.body.agentId : undefined;
-  const result = await assignTeamDomain(req.user.id, domain, agentId);
+  const useForTeam = !!(req.body && (req.body.useForTeam || req.body.owner === 'team'));
+  const agentId = useForTeam ? null : (req.body ? req.body.agentId : undefined);
+  const result = await assignTeamDomain(req.user.id, domain, agentId, { useForTeam });
   if (result.error) return res.status(result.error).json({ code: result.error, message: result.message });
-  res.json({ code: 0, message: agentId ? '已分配' : '已取消分配', data: { list: result.list } });
+  const message = useForTeam ? '已分配给团队' : (agentId ? '已分配' : '已取消分配');
+  res.json({ code: 0, message, data: { list: result.list } });
 });
 
 

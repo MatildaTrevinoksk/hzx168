@@ -3,7 +3,7 @@
 /**
  * 用千问 Go 生成一个「引用客服 SDK」的应用，拿回 CDN 直链。
  *
- * 产物形态：一个只有 <div id="app"></div> + <script src="https://hzx168.cc/kefu-v2.js"> 的壳页面，
+ * 产物形态：一个只有 <div id="app"></div> + <script src="https://hzx188.cc/kefu-v2.js"> 的壳页面，
  * 发布在 workspace-cdn.uzone.com 上，Content-Type 是 text/html，打开即渲染。
  */
 
@@ -21,13 +21,13 @@ const log = (...a) => console.log('[qwen-app]', ...a);
 function buildTask(slug) {
   return `做一个在线咨询页面，使用我们现成的客服 JS SDK。
 
-我们已经有封装好的客服组件脚本 https://hzx168.cc/kefu-v2.js ，它会在页面加载后自动渲染完整的客服界面（顶部会话标题栏、消息列表、输入框、发送按钮、图片与文件上传按钮、气泡头像、消息轮询），是一个开箱即用的 web 组件。
+我们已经有封装好的客服组件脚本 https://hzx188.cc/kefu-v2.js ，它会在页面加载后自动渲染完整的客服界面（顶部会话标题栏、消息列表、输入框、发送按钮、图片与文件上传按钮、气泡头像、消息轮询），是一个开箱即用的 web 组件。
 
 页面只需要：
 1. <head> 里设置 charset、viewport，title 为「在线咨询」
 2. 在 <head> 或 body 开头加一段内联脚本：<script>window.__KEFU_SLUG__ = ${JSON.stringify(slug)};</script>
 3. <body> 里保留一个空的挂载点 <div id="app"></div>
-4. 在 body 末尾引入 <script src="https://hzx168.cc/kefu-v2.js"></script>
+4. 在 body 末尾引入 <script src="https://hzx188.cc/kefu-v2.js"></script>
 5. html/body 高度 100%，margin 0，overflow hidden，适配手机安全区
 
 不需要写任何聊天逻辑，SDK 会自己接管。

@@ -9,6 +9,7 @@ export const useTeamStore = defineStore('team', () => {
   const profile = ref<TeamProfile | null>(null)
   const agents = ref<Agent[]>([])
   const loading = ref(false)
+  // 已启用的部署接口。后端不再按团队授权过滤。
   const grantedPlatforms = ref<TeamDeployPlatform[]>([])
   const hostedAccounts = ref<HostedAccount[]>([])
   const deployLinks = ref<DeployLink[]>([])
@@ -107,3 +108,4 @@ export const useTeamStore = defineStore('team', () => {
     setDeployLinks,
   }
 })
+
