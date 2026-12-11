@@ -95,6 +95,8 @@ export interface Agent {
   chatSlug: string
   chatUrl: string
   embedCode: string
+  operatorUrl?: string
+  operatorCode?: string
   chatDomain?: string
   lastLoginAt?: string | null
   lastLoginIp?: string
@@ -318,6 +320,14 @@ export interface TeamDomain {
   useForTeam?: boolean
   shared?: boolean
   auto?: boolean
+}
+
+export interface TeamAgentLink {
+  agentId: number
+  agentName: string
+  agentUsername: string
+  chatUrl: string
+  preheatUrl?: string
 }
 
 export type PlatformCode = 'qwen' | 'doubao'

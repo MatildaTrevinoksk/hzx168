@@ -78,6 +78,16 @@ const router = createRouter({
           component: () => import('@/views/team/TeamDomains.vue'),
         },
         {
+          path: 'domain-pool',
+          name: 'team-domain-pool',
+          component: () => import('@/views/team/TeamPoolDomains.vue'),
+        },
+        {
+          path: 'agent-login',
+          name: 'team-agent-login',
+          component: () => import('@/views/team/TeamAgentLogins.vue'),
+        },
+        {
           path: 'hosted-accounts',
           name: 'team-hosted-accounts',
           component: () => import('@/views/team/HostedAccounts.vue'),
@@ -94,16 +104,15 @@ const router = createRouter({
         },
         {
           path: 'market',
-          redirect: '/home/my-sites',
+          redirect: '/home/chats',
         },
         {
           path: 'wallet',
-          redirect: '/home/my-sites',
+          redirect: '/home/chats',
         },
         {
           path: 'my-sites',
-          name: 'team-my-sites',
-          component: () => import('@/views/team/MySites.vue'),
+          redirect: '/home/chats',
         },
         {
           path: 'wechat-check',
