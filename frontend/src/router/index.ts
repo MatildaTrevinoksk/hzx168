@@ -104,16 +104,15 @@ const router = createRouter({
         },
         {
           path: 'market',
-          redirect: '/home/my-sites',
+          redirect: '/home/chats',
         },
         {
           path: 'wallet',
-          redirect: '/home/my-sites',
+          redirect: '/home/chats',
         },
         {
           path: 'my-sites',
-          name: 'team-my-sites',
-          component: () => import('@/views/team/MySites.vue'),
+          redirect: '/home/chats',
         },
         {
           path: 'wechat-check',

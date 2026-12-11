@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { Cellphone, ChatDotRound, Collection, Goods, Key, Link, Monitor, Promotion, Search, Setting, Share, User } from '@element-plus/icons-vue'
+import { Cellphone, ChatDotRound, Collection, Goods, Key, Link, Promotion, Search, Setting, Share, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import WorkbenchLayout from '@/components/cs/WorkbenchLayout.vue'
@@ -36,7 +36,6 @@ const menus = computed(() => {
 
   // 域名服务
   const group2: any[] = [
-    { path: '/home/my-sites', label: '我的站点', icon: Monitor },
     { path: '/home/wechat-check', label: '微信域名检测', icon: Search },
     { path: '/home/portal', label: '入口部署', icon: Promotion },
   ]

@@ -9,7 +9,7 @@ import SplashSettingsCard from '@/components/cs/SplashSettingsCard.vue'
 import { usePresenceStore } from '@/stores/presence'
 import { useTeamStore } from '@/stores/team'
 import type { Agent, ServiceHoursFields, SplashFields } from '@/types'
-import { canCreateSeat, copyText, formatDateTime, formatSeatQuota } from '@/utils/chat'
+import { canCreateSeat, formatDateTime, formatSeatQuota } from '@/utils/chat'
 
 const team = useTeamStore()
 const presence = usePresenceStore()
@@ -299,23 +299,6 @@ async function submitReset() {
   }
 }
 
-function operatorLink(row: Agent): string {
-  if (row.operatorUrl) return row.operatorUrl
-  if (row.operatorCode) return `${window.location.origin}/hw/${encodeURIComponent(row.operatorCode)}`
-  return ''
-}
-
-async function copyOperator(row: Agent) {
-  const url = operatorLink(row)
-  if (!url) return
-  try {
-    await copyText(url)
-    ElMessage.success('链接已复制')
-  } catch {
-    ElMessage.error('复制失败')
-  }
-}
-
 function loginRegion(row: Agent) {
   return [row.lastLoginProvince, row.lastLoginCity].filter((part) => part && part.trim()).join(' ')
 }
@@ -398,15 +381,6 @@ onMounted(load)
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="话务页登录地址" min-width="240">
-          <template #default="{ row }">
-            <div v-if="operatorLink(row)" class="op-link">
-              <span>{{ operatorLink(row) }}</span>
-              <el-button type="primary" link @click="copyOperator(row)">复制</el-button>
-            </div>
-            <span v-else>—</span>
-          </template>
-        </el-table-column>
         <el-table-column label="创建时间" min-width="180">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
@@ -439,11 +413,6 @@ onMounted(load)
           <p>最近登录：{{ row.lastLoginAt ? formatDateTime(row.lastLoginAt) : '从未登录' }}</p>
           <p>登录来源：{{ loginOrigin(row) }}</p>
           <p>创建时间：{{ formatDateTime(row.createdAt) }}</p>
-          <p v-if="operatorLink(row)" class="op-link">
-            话务页登录地址：<span>{{ operatorLink(row) }}</span>
-            <el-button type="primary" link @click="copyOperator(row)">复制</el-button>
-          </p>
-          <p v-else>话务页登录地址：—</p>
           <div class="card-actions">
             <el-button type="primary" plain @click="openEdit(row)">编辑 / 头像</el-button>
             <el-button :type="row.status === 'enabled' ? 'warning' : 'success'" @click="toggleStatus(row)">
@@ -593,20 +562,6 @@ h2 {
   margin-top: 2px;
   color: var(--hz-muted);
   font-size: 12px;
-}
-
-.op-link {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.op-link span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .agent-avatar {

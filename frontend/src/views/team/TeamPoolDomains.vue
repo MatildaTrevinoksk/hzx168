@@ -2,28 +2,36 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as teamApi from '@/api/team'
+import { useTeamStore } from '@/stores/team'
 import type { TeamDomain } from '@/types'
 import { copyText } from '@/utils/chat'
 
+const team = useTeamStore()
 const loading = ref(false)
-const domains = ref<TeamDomain[]>([])
 const unavailable = ref('')
+const domains = ref<TeamDomain[]>([])
 
-const rows = computed(() => {
-  const withLink = domains.value.filter((item) => item.chatUrl)
-  const pending = domains.value.filter((item) => !item.chatUrl)
-  return [...withLink, ...pending]
-})
-
-function assignee(row: TeamDomain) {
-  if (row.auto) return row.agentName || '客服'
-  return '全体客服轮询'
+// Pool sites come back newest first. The first chatUrl for an agent is the
+// current host; older sites for the same agent are not shown.
+function currentLink(agentId: number) {
+  const row = domains.value.find((item) => item.agentId === agentId && item.chatUrl)
+  return row?.chatUrl || ''
 }
+
+const rows = computed(() =>
+  team.agents.map((agent) => ({
+    id: agent.id,
+    name: agent.csNickname || agent.name || agent.username,
+    username: agent.username,
+    chatUrl: currentLink(agent.id),
+  })),
+)
 
 async function load() {
   loading.value = true
   unavailable.value = ''
   try {
+    await team.loadAgents()
     const list = await teamApi.fetchDomains()
     domains.value = list.filter((item) => item.source === 'pool')
   } catch (error) {
@@ -54,38 +62,45 @@ onMounted(load)
   <div class="page">
     <div class="intro">
       <h2>域名池</h2>
-      <p>检测通过的域名不用再授权，也不单独分配。全体客服按轮询共用，同一个域名可以重复分给多个客服。自动建站的入口只带随机前缀，例如 https://hu1.h16.example.com，没有路径后缀。</p>
+      <p>每位客服一行，只显示当前可用的对话链接。</p>
     </div>
 
     <el-alert v-if="unavailable" type="warning" :closable="false" :title="unavailable" class="banner" />
 
     <el-card v-loading="loading" shadow="never" class="card">
-      <el-table
-        v-if="rows.length"
-        :data="rows"
-        empty-text="暂无域名池域名"
-        :row-key="(row: TeamDomain) => `${row.domain}:${row.entryHost || ''}:${row.agentId || ''}`"
-      >
-        <el-table-column label="域名" min-width="220">
+      <el-table v-if="rows.length" :data="rows" class="desktop-table" empty-text="暂无客服" row-key="id">
+        <el-table-column label="客服" min-width="180">
           <template #default="{ row }">
-            <div class="domain">{{ row.domain }}</div>
-            <div v-if="row.entryHost" class="muted">入口 {{ row.entryHost }}</div>
+            <div class="name">{{ row.name }}</div>
+            <div class="muted">{{ row.username }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="分配给" min-width="180">
-          <template #default="{ row }">{{ assignee(row) }}</template>
-        </el-table-column>
-        <el-table-column label="对话链接" min-width="260">
+        <el-table-column label="对话链接" min-width="280">
           <template #default="{ row }">
             <div v-if="row.chatUrl" class="link-cell">
               <span class="url">{{ row.chatUrl }}</span>
               <el-button type="primary" link @click="copyLink(row.chatUrl)">复制</el-button>
             </div>
-            <span v-else class="muted">自动建站</span>
+            <span v-else class="muted">—</span>
           </template>
         </el-table-column>
       </el-table>
-      <div v-else-if="!loading && !unavailable" class="empty">暂无域名池域名</div>
+
+      <div class="cards">
+        <div v-if="!rows.length && !loading && !unavailable" class="empty">暂无客服</div>
+        <article v-for="row in rows" :key="row.id" class="agent-card">
+          <div class="name">{{ row.name }}</div>
+          <div class="muted">{{ row.username }}</div>
+          <div class="card-label">对话链接</div>
+          <div v-if="row.chatUrl" class="link-cell">
+            <span class="url">{{ row.chatUrl }}</span>
+            <el-button type="primary" link @click="copyLink(row.chatUrl)">复制</el-button>
+          </div>
+          <span v-else class="muted">—</span>
+        </article>
+      </div>
+
+      <div v-if="!rows.length && !loading && !unavailable" class="empty desktop-empty">暂无客服</div>
     </el-card>
   </div>
 </template>
@@ -126,7 +141,7 @@ h2 {
   border-radius: 16px;
 }
 
-.domain {
+.name {
   font-weight: 650;
   color: var(--hz-ink);
 }
@@ -146,6 +161,30 @@ h2 {
   font-size: 13px;
 }
 
+.cards {
+  display: none;
+}
+
+.agent-card {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--hz-line);
+}
+
+.agent-card:first-child {
+  padding-top: 4px;
+}
+
+.agent-card:last-child {
+  border-bottom: 0;
+  padding-bottom: 4px;
+}
+
+.card-label {
+  margin-top: 10px;
+  color: var(--hz-muted);
+  font-size: 12px;
+}
+
 .empty {
   padding: 32px 16px;
   text-align: center;
@@ -154,6 +193,15 @@ h2 {
 @media (max-width: 800px) {
   .page {
     padding: 16px 12px 24px;
+  }
+
+  .desktop-table,
+  .desktop-empty {
+    display: none;
+  }
+
+  .cards {
+    display: block;
   }
 }
 </style>
