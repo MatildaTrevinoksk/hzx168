@@ -7,6 +7,7 @@ import { Lock, User } from '@element-plus/icons-vue'
 import AuthShell from '@/components/AuthShell.vue'
 import * as authApi from '@/api/auth'
 import { useAgentSessionStore } from '@/stores/agentSession'
+import { clearOperatorCode } from '@/utils/operatorMode'
 import { useSessionStore } from '@/stores/session'
 
 const router = useRouter()
@@ -33,6 +34,7 @@ async function onSubmit() {
     if (payload.role === 'agent' || payload.agent) {
       if (!payload.agent) throw new Error('登录失败')
       session.clear()
+      clearOperatorCode()
       agentSession.applyAuth({ token: payload.token, agent: payload.agent })
       form.password = ''
       ElMessage.success('登录成功')

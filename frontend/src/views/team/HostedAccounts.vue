@@ -47,7 +47,7 @@ function accountTitle(row: HostedAccount) {
 }
 
 function statusLabel(row: HostedAccount) {
-  if (row.status === 'revoked') return '权限已收回'
+  if (row.status === 'revoked') return '接口已停用'
   if (row.status === 'disabled') return '已关闭'
   return '可用'
 }
@@ -59,7 +59,7 @@ function statusType(row: HostedAccount) {
 }
 
 function statusReason(row: HostedAccount) {
-  if (row.status === 'revoked') return '超管已收回接口权限，该账号已不可用'
+  if (row.status === 'revoked') return '该部署接口已停用，账号暂时不可用'
   return ''
 }
 
@@ -163,7 +163,7 @@ function sessionHint(row: QrHostSession) {
 
 async function chooseAndStart() {
   if (!platforms.value.length) {
-    ElMessage.warning('暂无可用的接口权限，请先联系超管授权')
+    ElMessage.warning('暂无可用的部署接口')
     return
   }
   if (platforms.value.length === 1) {
@@ -186,7 +186,7 @@ async function confirmPick() {
 
 async function startQr(platform: string) {
   if (!grantedCodes.value.has(platform)) {
-    ElMessage.warning('该平台权限已收回，无法继续扫码托管')
+    ElMessage.warning('该部署接口已停用，暂时不能扫码托管')
     return
   }
   qrStarting.value = true
@@ -327,7 +327,7 @@ onUnmounted(() => {
       type="warning"
       :closable="false"
       class="banner"
-      title="当前没有可用的接口权限。若列表里仍有账号，说明这些账号已收回权限。"
+      title="当前没有可用的部署接口。"
     />
 
     <el-card v-loading="loading" shadow="never" class="panel">
@@ -567,3 +567,4 @@ h2 {
   }
 }
 </style>
+

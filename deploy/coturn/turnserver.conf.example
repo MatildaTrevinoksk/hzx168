@@ -1,0 +1,13 @@
+# hzx188 coturn config (managed 2026-12-18)
+listening-port=3478
+listening-ip=0.0.0.0
+realm=hzx188.cc
+min-port=49152
+max-port=65535
+lt-cred-mech
+fingerprint
+user=<TURN_USER>:<TURN_PASSWORD>
+no-tls
+no-multicast-peers
+log-file=/var/log/coturn/turnserver.log
+simple-log

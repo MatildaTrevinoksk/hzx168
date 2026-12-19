@@ -512,14 +512,8 @@ async function checkOfficialShortUrl(targetUrl) {
 /**
  * 检测一个根域名：safe / continue / blocked / unknown。
  */
-async function checkDomain(domain) {
-  const parsed = apexHttpsUrl(domain);
-  if (!parsed) {
-    return { state: 'unknown', provider: 'none', detail: 'invalid domain', kind: 'unknown' };
-  }
-
-  // 全部走能返回微信原文的检测接口，按原文三分（忽略其 code/action）。
-  const copyApi = await checkCopyDetectApi(parsed.url);
+async function checkTargetUrl(targetUrl) {
+  const copyApi = await checkCopyDetectApi(targetUrl);
   if (copyApi && (copyApi.state === 'blocked' || copyApi.state === 'continue' || copyApi.state === 'safe' || copyApi.state === 'unknown')) {
     return copyApi;
   }
@@ -527,10 +521,26 @@ async function checkDomain(domain) {
     state: 'unknown',
     provider: 'copyapi',
     detail: (copyApi && copyApi.detail) || 'copy api unavailable',
-    checkedUrl: parsed.url,
+    checkedUrl: targetUrl,
     kind: 'unknown',
   };
+}
 
+async function checkDomain(domain) {
+  const parsed = apexHttpsUrl(domain);
+  if (!parsed) {
+    return { state: 'unknown', provider: 'none', detail: 'invalid domain', kind: 'unknown' };
+  }
+  return checkTargetUrl(parsed.url);
+}
+
+/** Check a full hostname (third-level pool host included) with the same providers as checkDomain. */
+async function checkHost(host) {
+  const name = normalizeApex(host);
+  if (!name || !name.includes('.') || name.includes('..')) {
+    return { state: 'unknown', provider: 'none', detail: 'invalid host', kind: 'unknown', checkedUrl: '' };
+  }
+  return checkTargetUrl('https://' + name + '/');
 }
 
 async function recordCheck(siteId, result) {
@@ -891,6 +901,7 @@ module.exports = {
   STATUS_LABEL_CONTINUE,
   normalizeApex,
   checkDomain,
+  checkHost,
   checkUrlsec,
   checkSiteById,
   checkSitesByUser,
@@ -904,3 +915,5 @@ module.exports = {
   startWechatBlockCheck,
   enrichSiteRow,
 };
+
+

@@ -22,7 +22,7 @@ export function resolveMediaUrl(content: string): string {
     const url = new URL(raw)
     if (!url.pathname.startsWith('/uploads/')) return raw
     const mediaHost = url.hostname.replace(/^www\./, '').toLowerCase()
-    if (mediaHost === 'hzx168.cc') return `${url.pathname}${url.search}`
+    if (mediaHost === 'hzx188.cc') return `${url.pathname}${url.search}`
     if (typeof location !== 'undefined' && url.origin === location.origin) {
       return `${url.pathname}${url.search}`
     }

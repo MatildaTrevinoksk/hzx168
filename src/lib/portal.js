@@ -4,14 +4,15 @@
  * 入口部署（portal）
  *
  * 与 deploy-links 平行的独立模块：
- *   - 超管按团队维度开通权限（team_portal_grants）
- *   - 有权限的团队可以创建对外入口（portal_entries）
+ *   - 所有一级团队默认可创建对外入口，不再按团队授权
+ *   - team_portal_grants 只保留历史数据，访问时不读取
  *   - 公开访问 /api/portal/:slug 直接落到对应客服
  */
 
 const crypto = require('crypto');
 const { pool } = require('../db/pool');
 const { PUBLIC_ORIGIN } = require('./cs');
+const { portalOpenToAllTeams } = require('./platform-access');
 
 const STATUSES = ['enabled', 'disabled'];
 
@@ -51,13 +52,9 @@ function publicEntry(row) {
   };
 }
 
-/** 该团队是否开了入口部署权限 */
-async function hasGrant(teamId) {
-  const { rows } = await pool.query(
-    `SELECT enabled FROM team_portal_grants WHERE team_id = $1`,
-    [teamId]
-  );
-  return Boolean(rows[0] && rows[0].enabled);
+/** 入口部署默认开放。保留函数签名，不再查询 team_portal_grants。 */
+async function hasGrant() {
+  return portalOpenToAllTeams();
 }
 
 async function listGrants(teamIds) {
@@ -135,9 +132,6 @@ async function listEntriesWithCount(teamIds) {
 }
 
 async function createEntry(teamId, input) {
-  const grant = await hasGrant(teamId);
-  if (!grant) return { error: 403, message: '未开通入口部署权限，请联系超级管理员' };
-
   const title = typeof input.title === 'string' ? input.title.trim() : '';
   if (title.length > 64) return { error: 400, message: '名称需不超过 64 字' };
 
@@ -284,3 +278,4 @@ module.exports = {
   deleteEntries,
   resolveEntry,
 };
+

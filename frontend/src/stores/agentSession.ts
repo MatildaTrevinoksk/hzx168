@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import * as agentApi from '@/api/agent'
 import { AGENT_SESSION_KEY } from '@/config'
 import type { AgentProfile } from '@/types'
+import { clearOperatorCode } from '@/utils/operatorMode'
 
 interface AgentSessionState {
   token: string
@@ -44,6 +45,7 @@ export const useAgentSessionStore = defineStore('agentSession', () => {
 
   async function login(username: string, password: string) {
     const payload = await agentApi.login(username, password)
+    clearOperatorCode()
     applyAuth(payload)
   }
 

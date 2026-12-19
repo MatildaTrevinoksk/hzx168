@@ -50,6 +50,13 @@ export function useVoiceCall(options: {
 
   let pc: RTCPeerConnection | null = null
   let localStream: MediaStream | null = null
+  // 在点击拨打/接听的当下就申请麦克风，保住用户手势，浏览器才会弹出权限申请
+  let micPromise: Promise<MediaStream> | null = null
+  // 麦克风申请失败：通话界面上显示「重新申请麦克风」按钮，点了在点击当下再申请一次
+  const micBlocked = ref(false)
+  // 等麦克风期间对方先发来的 offer / 主叫等麦克风期间收到的 accepted，拿到麦克风后补做
+  let deferredOffer: RTCSessionDescriptionInit | null = null
+  let deferredCallerAccepted = false
   let remoteAudio: HTMLAudioElement | null = null
   let durationTimer: number | null = null
   let peerPromise: Promise<RTCPeerConnection> | null = null
@@ -326,6 +333,7 @@ export function useVoiceCall(options: {
 
   function stopMedia() {
     clearDuration()
+    micPromise = null
     if (localStream) {
       for (const track of localStream.getTracks()) track.stop()
       localStream = null
@@ -395,6 +403,68 @@ export function useVoiceCall(options: {
     peerPromise = null
     playWarningShown = false
     statsLogged = false
+    micBlocked.value = false
+    deferredOffer = null
+    deferredCallerAccepted = false
+  }
+
+  function isMicCancelled(error: unknown) {
+    return error instanceof Error && error.message === 'mic_cancelled'
+  }
+
+  function markMicBlocked(error: unknown) {
+    if (isMicCancelled(error) || phase.value === 'idle') return
+    if (localStream && localStream.getAudioTracks().some((t) => t.readyState === 'live')) return
+    micBlocked.value = true
+  }
+
+  /** 由「重新申请麦克风」按钮的点击直接调用，getUserMedia 在任何 await 之前同步发起。 */
+  function retryMicrophone() {
+    const request = beginMicrophoneRequest()
+    void request
+      .then(() => {
+        micBlocked.value = false
+        return resumeAfterMicrophone()
+      })
+      .catch((error) => {
+        if (isMicCancelled(error) || phase.value === 'idle') return
+        micBlocked.value = true
+        ElMessage.warning(micErrorMessage(error))
+      })
+  }
+
+  async function resumeAfterMicrophone() {
+    if (phase.value === 'idle') return
+    const offer = deferredOffer
+    deferredOffer = null
+    if (offer) {
+      try {
+        await handleRemoteOffer(offer)
+      } catch {
+        hangup()
+      }
+      return
+    }
+    if (deferredCallerAccepted) {
+      deferredCallerAccepted = false
+      if (outgoing.value) {
+        try {
+          await createOffer()
+        } catch {
+          hangup()
+        }
+      }
+      return
+    }
+    if (!outgoing.value && phase.value === 'connecting') {
+      void ensurePeer()
+        .then(() => {
+          void playRemoteAudio()
+        })
+        .catch(() => {
+          // 麦克风再次失败时 markMicBlocked 会重新显示按钮
+        })
+    }
   }
 
   function endContext(): EndContext {
@@ -413,6 +483,49 @@ export function useVoiceCall(options: {
         // ignore bad candidates
       }
     }
+  }
+
+
+  function micErrorMessage(error: unknown): string {
+    const name = error && typeof error === 'object' && 'name' in error ? String((error as { name?: unknown }).name || '') : ''
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return '没有检测到麦克风，请检查设备'
+    if (name === 'NotReadableError' || name === 'TrackStartError') return '麦克风被其他应用占用，请关闭后重试'
+    if (name === 'SecurityError') return '当前页面无法使用麦克风，请用系统浏览器打开本站后再试'
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return '当前浏览器不支持麦克风，请换用系统浏览器打开'
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') return '没有麦克风权限。若浏览器没有弹出申请，说明以前选过不允许，请点地址栏左侧图标把麦克风改为允许，或按下方说明操作后再点「重新申请麦克风」'
+    return '无法使用麦克风，请在浏览器弹出的权限申请中选择允许；如果没有弹窗，请点「重新申请麦克风」，或点地址栏左侧图标把麦克风改为允许'
+  }
+
+  /** 必须在点击事件里同步调用，getUserMedia 才会触发浏览器的权限弹窗。 */
+  function beginMicrophoneRequest(): Promise<MediaStream> {
+    if (localStream && localStream.getAudioTracks().some((t) => t.readyState === 'live')) {
+      return Promise.resolve(localStream)
+    }
+    if (micPromise) return micPromise
+    if (!window.isSecureContext) {
+      return Promise.reject(Object.assign(new Error('insecure'), { name: 'SecurityError' }))
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return Promise.reject(new Error('unsupported'))
+    }
+    const pending = navigator.mediaDevices.getUserMedia({ audio: true, video: false }).then(
+      (stream) => {
+        if (micPromise !== tracked || phase.value === 'idle') {
+          // 通话已经结束或这次申请已被丢弃，不再保留麦克风
+          for (const track of stream.getTracks()) track.stop()
+          throw new Error('mic_cancelled')
+        }
+        localStream = stream
+        return stream
+      },
+      (error) => {
+        if (micPromise === tracked) micPromise = null
+        throw error
+      },
+    )
+    const tracked: Promise<MediaStream> = pending
+    micPromise = tracked
+    return tracked
   }
 
   async function ensurePeer(): Promise<RTCPeerConnection> {
@@ -495,9 +608,9 @@ export function useVoiceCall(options: {
     }
 
     try {
-      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
-    } catch {
-      ElMessage.error('无法使用麦克风，请检查浏览器权限')
+      localStream = await beginMicrophoneRequest()
+    } catch (error) {
+      markMicBlocked(error)
       try {
         conn.close()
       } catch {
@@ -583,16 +696,20 @@ export function useVoiceCall(options: {
       ElMessage.warning('当前已有通话')
       return
     }
+    // 点击处理函数里的第一件事就是申请麦克风，前面不做任何别的调用，保住手机浏览器的用户操作
+    beginMicrophoneRequest().catch((error) => {
+      markMicBlocked(error)
+    })
     const ok = options.sendEvent('call.invite', { conversationId })
     if (!ok) {
       ElMessage.error('连接未就绪，请稍后重试')
       return
     }
-    unlockRemoteAudio()
     outgoing.value = true
     clearPendingCancel()
     callConversationId.value = conversationId
     phase.value = 'calling'
+    unlockRemoteAudio()
     statusText.value = '呼叫中…'
     // 服务端 60s 未接会发 call.ended；这里只兜底防止服务端没回任何事件时界面卡住
     clearInviteWatchdog()
@@ -611,7 +728,10 @@ export function useVoiceCall(options: {
       ElMessage.warning('来电信息不完整，请让对方重新拨打')
       return
     }
-    // 先在点击当下发 call.accept（连接未就绪时由 socket 排队补发），再改界面，再申请麦克风
+    // 先在点击当下申请麦克风并发送 call.accept（连接未就绪时由 socket 排队补发），再改界面
+    beginMicrophoneRequest().catch((error) => {
+      markMicBlocked(error)
+    })
     options.sendEvent('call.accept', { callId: callId.value })
     phase.value = 'connecting'
     statusText.value = '正在接通…'
@@ -620,8 +740,13 @@ export function useVoiceCall(options: {
       .then(() => {
         void playRemoteAudio()
       })
-      .catch(() => {
+      .catch((error) => {
         if (phase.value === 'idle') return
+        // 麦克风拿不到：不挂断，界面上给出「重新申请麦克风」
+        if (error instanceof Error && error.message === 'mic_denied') {
+          markMicBlocked(error)
+          return
+        }
         if (callId.value) options.sendEvent('call.hangup', { callId: callId.value })
         resetState()
       })
@@ -719,20 +844,36 @@ export function useVoiceCall(options: {
       statusText.value = '正在接通…'
       clearInviteWatchdog()
       if (outgoing.value) {
-        try {
-          await createOffer()
-        } catch {
-          hangup()
-        }
+          if (micBlocked.value) {
+            deferredCallerAccepted = true
+            return
+          }
+          try {
+            await createOffer()
+          } catch (error) {
+            if (error instanceof Error && error.message === 'mic_denied') {
+              deferredCallerAccepted = true
+              return
+            }
+            hangup()
+          }
       }
       return
     }
 
     if (event === 'call.offer') {
       if (!data.sdp) return
+      if (micBlocked.value) {
+        deferredOffer = data.sdp
+        return
+      }
       try {
         await handleRemoteOffer(data.sdp)
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && error.message === 'mic_denied') {
+          deferredOffer = data.sdp
+          return
+        }
         hangup()
       }
       return
@@ -796,6 +937,8 @@ export function useVoiceCall(options: {
     outgoing,
     statusText,
     visible,
+    micBlocked,
+    retryMicrophone,
     invite,
     accept,
     reject,

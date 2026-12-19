@@ -9,7 +9,7 @@ import SplashSettingsCard from '@/components/cs/SplashSettingsCard.vue'
 import { usePresenceStore } from '@/stores/presence'
 import { useTeamStore } from '@/stores/team'
 import type { Agent, ServiceHoursFields, SplashFields } from '@/types'
-import { canCreateSeat, copyText, formatDateTime, formatSeatQuota } from '@/utils/chat'
+import { canCreateSeat, formatDateTime, formatSeatQuota } from '@/utils/chat'
 
 const team = useTeamStore()
 const presence = usePresenceStore()
@@ -299,16 +299,6 @@ async function submitReset() {
   }
 }
 
-async function copyLink(row: Agent) {
-  if (!row.chatUrl) return
-  try {
-    await copyText(row.chatUrl)
-    ElMessage.success('链接已复制')
-  } catch {
-    ElMessage.error('复制失败')
-  }
-}
-
 function loginRegion(row: Agent) {
   return [row.lastLoginProvince, row.lastLoginCity].filter((part) => part && part.trim()).join(' ')
 }
@@ -391,12 +381,6 @@ onMounted(load)
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="对话链接" width="100">
-          <template #default="{ row }">
-            <el-button v-if="row.chatUrl" type="primary" link @click="copyLink(row)">复制链接</el-button>
-            <span v-else>—</span>
-          </template>
-        </el-table-column>
         <el-table-column label="创建时间" min-width="180">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
@@ -436,7 +420,6 @@ onMounted(load)
             </el-button>
             <el-button @click="openReset(row)">重置密码</el-button>
             <el-button type="danger" plain @click="removeAgent(row)">删除</el-button>
-            <el-button v-if="row.chatUrl" type="primary" link @click="copyLink(row)">复制链接</el-button>
           </div>
         </el-card>
       </div>

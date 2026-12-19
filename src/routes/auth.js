@@ -1,5 +1,5 @@
 const express = require('express');
-const bcrypt = require('bcryptjs');
+const bcrypt = require('bcrypt');
 const { pool } = require('../db/pool');
 const { signToken, signAgentToken, publicUser, required } = require('../middleware/auth');
 const { publicAgent, agentPublicProfile, publicAgentResolved, withAgentDomain } = require('../lib/cs');

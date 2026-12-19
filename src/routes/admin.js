@@ -24,6 +24,7 @@ router.get('/users', async (req, res) => {
   }
   try {
     const totalRes = await pool.query(`SELECT COUNT(*)::int AS total FROM users u ${where}`, params);
+    // platform_grants 是历史授权，只随用户列表带回，不再决定接口是否可用。
     const listRes = await pool.query(
       `SELECT u.*, COALESCE((
           SELECT json_agg(g.platform ORDER BY g.platform)
@@ -261,11 +262,18 @@ router.delete('/domains/:id', async (req, res) => {
 });
 
 
+const domainPoolAdminRoutes = require('./domain-pool-admin');
+router.use(domainPoolAdminRoutes);
+
 const deployAdminRoutes = require('./deploy-admin');
 router.use(deployAdminRoutes);
 
-const portalAdminRoutes = require('./portal-admin');
-router.use(portalAdminRoutes);
+const jumpAdminRoutes = require('./jump-admin');
+router.use(jumpAdminRoutes);
+
+// 入口部署不再按团队授权，授权页和授权接口已下线。
+// team_portal_grants 表保留，访问时不读取。
 
 module.exports = router;
+
 

@@ -1,3 +1,7 @@
+/**
+ * 已下线：入口部署不再按团队授权，本路由不再挂到 /api/admin。
+ * team_portal_grants 表和这里的读写都保留，只是访问控制不再调用。
+ */
 const express = require('express');
 const { publicGrant, listTeamsWithGrant, setGrant, listEntriesWithCount } = require('../lib/portal');
 
@@ -40,3 +44,4 @@ router.put('/portal/teams/:id', async (req, res) => {
 });
 
 module.exports = router;
+

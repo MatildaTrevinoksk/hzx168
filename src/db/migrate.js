@@ -257,6 +257,7 @@ async function migrate() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  // 历史按团队授权。部署接口已默认对所有团队开放，表保留但不参与校验。
   await pool.query(`
     CREATE TABLE IF NOT EXISTS team_platform_grants (
       id         SERIAL PRIMARY KEY,
@@ -327,6 +328,7 @@ async function migrate() {
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_deploy_links_team ON deploy_links (team_id, created_at DESC)`);
 
   // ---- 入口部署（portal）----
+  // 历史按团队授权。入口部署已默认对所有一级团队开放，表保留但不参与校验。
   await pool.query(`
     CREATE TABLE IF NOT EXISTS team_portal_grants (
       team_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -393,6 +395,182 @@ async function migrate() {
   await pool.query(`
     ALTER TABLE conversations ADD COLUMN IF NOT EXISTS entry_url TEXT NOT NULL DEFAULT ''
   `);
+  // 话务页：每个客服一个随机码登录地址 /hw/<operator_code>，与 /login 分开
+  await pool.query(`
+    ALTER TABLE agents ADD COLUMN IF NOT EXISTS operator_code VARCHAR(32)
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_agents_operator_code ON agents (operator_code)
+  `);
+  const missing = await pool.query(`SELECT id FROM agents WHERE operator_code IS NULL OR operator_code = ''`);
+  for (const row of missing.rows) {
+    for (let i = 0; i < 5; i += 1) {
+      try {
+        await pool.query(`UPDATE agents SET operator_code = $1 WHERE id = $2`, [slug(), row.id]);
+        break;
+      } catch (err) {
+        if (err.code !== '23505' || i === 4) throw err;
+      }
+    }
+  }
+
+  // 域名池：Cloudflare 导入的访客入口。Token 加密后放 system_settings，不回传明文。
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS system_settings (
+      key        TEXT PRIMARY KEY,
+      value      TEXT NOT NULL DEFAULT '',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS domain_pool (
+      id                SERIAL PRIMARY KEY,
+      apex              VARCHAR(255) NOT NULL UNIQUE,
+      zone_id           VARCHAR(64) NOT NULL DEFAULT '',
+      probe_label       VARCHAR(8) NOT NULL DEFAULT '',
+      middle_label      VARCHAR(8) NOT NULL DEFAULT '',
+      check_host        VARCHAR(255) NOT NULL DEFAULT '',
+      status            VARCHAR(20) NOT NULL DEFAULT 'pending',
+      usable            BOOLEAN NOT NULL DEFAULT FALSE,
+      wechat_state      VARCHAR(20) NOT NULL DEFAULT '',
+      wechat_status     VARCHAR(20) NOT NULL DEFAULT '',
+      wechat_detail     TEXT NOT NULL DEFAULT '',
+      wechat_copy       TEXT NOT NULL DEFAULT '',
+      wechat_checked_at TIMESTAMPTZ,
+      attempt_count     INTEGER NOT NULL DEFAULT 0,
+      dns_status        VARCHAR(20) NOT NULL DEFAULT '',
+      dns_detail        TEXT NOT NULL DEFAULT '',
+      dns_target_ip     VARCHAR(64) NOT NULL DEFAULT '',
+      dns_record_id     VARCHAR(64) NOT NULL DEFAULT '',
+      dns_created       BOOLEAN NOT NULL DEFAULT FALSE,
+      dns_prev          JSONB,
+      reject_reason     TEXT NOT NULL DEFAULT '',
+      created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_domain_pool_check_host
+      ON domain_pool (check_host) WHERE check_host <> ''
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS domain_pool_bindings (
+      id         SERIAL PRIMARY KEY,
+      pool_id    INTEGER NOT NULL UNIQUE REFERENCES domain_pool(id) ON DELETE CASCADE,
+      team_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      agent_id   INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+      host       VARCHAR(255) NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_pool_binding_agent
+      ON domain_pool_bindings (agent_id) WHERE agent_id IS NOT NULL
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_pool_binding_team_self
+      ON domain_pool_bindings (team_id) WHERE agent_id IS NULL
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS domain_pool_opt_outs (
+      id         SERIAL PRIMARY KEY,
+      team_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      agent_id   INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_pool_opt_team
+      ON domain_pool_opt_outs (team_id) WHERE agent_id IS NULL
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_pool_opt_agent
+      ON domain_pool_opt_outs (agent_id) WHERE agent_id IS NOT NULL
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS admitted_level VARCHAR(16) NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS cert_middle VARCHAR(8) NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS https_status VARCHAR(20) NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS https_ready BOOLEAN NOT NULL DEFAULT FALSE
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS https_error TEXT NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS https_not_after TIMESTAMPTZ
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS https_checked_at TIMESTAMPTZ
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS cert_pem TEXT NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool ADD COLUMN IF NOT EXISTS key_pem TEXT NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS domain_pool_sites (
+      id                SERIAL PRIMARY KEY,
+      pool_id           INTEGER NOT NULL REFERENCES domain_pool(id) ON DELETE CASCADE,
+      team_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      agent_id          INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+      host              VARCHAR(255) NOT NULL,
+      probe_label       VARCHAR(8) NOT NULL DEFAULT '',
+      middle_label      VARCHAR(8) NOT NULL DEFAULT '',
+      wechat_state      VARCHAR(20) NOT NULL DEFAULT '',
+      wechat_status     VARCHAR(20) NOT NULL DEFAULT '',
+      wechat_detail     TEXT NOT NULL DEFAULT '',
+      wechat_checked_at TIMESTAMPTZ,
+      status            VARCHAR(20) NOT NULL DEFAULT 'active',
+      dns_record_id     VARCHAR(64) NOT NULL DEFAULT '',
+      dns_created       BOOLEAN NOT NULL DEFAULT FALSE,
+      dns_prev          JSONB,
+      created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool_sites ADD COLUMN IF NOT EXISTS https_ok BOOLEAN NOT NULL DEFAULT FALSE
+  `);
+  await pool.query(`
+    ALTER TABLE domain_pool_sites ADD COLUMN IF NOT EXISTS site_role VARCHAR(20) NOT NULL DEFAULT ''
+  `);
+  await pool.query(`DROP INDEX IF EXISTS uniq_domain_pool_sites_host`);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_domain_pool_sites_host_agent
+      ON domain_pool_sites (host, agent_id)
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_domain_pool_sites_agent
+      ON domain_pool_sites (agent_id)
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_domain_pool_sites_pool
+      ON domain_pool_sites (pool_id)
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS jump_deploy_hosts (
+      id SERIAL PRIMARY KEY,
+      base_url TEXT NOT NULL UNIQUE,
+      host VARCHAR(255) NOT NULL DEFAULT '',
+      remark VARCHAR(200) NOT NULL DEFAULT '',
+      status VARCHAR(20) NOT NULL DEFAULT 'enabled',
+      wechat_state VARCHAR(20) NOT NULL DEFAULT 'unknown',
+      wechat_status VARCHAR(20) NOT NULL DEFAULT '',
+      wechat_detail TEXT NOT NULL DEFAULT '',
+      wechat_checked_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
 }
 
 module.exports = { migrate, slug };

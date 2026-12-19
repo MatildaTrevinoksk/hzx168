@@ -2,10 +2,14 @@ const express = require('express');
 const { resolveEntry } = require('../lib/portal');
 const { renderMessagePage } = require('../lib/deploy');
 const { pool } = require('../db/pool');
+const domainPool = require('../lib/domain-pool');
 
 const router = express.Router();
 
-const ORIGIN = process.env.PUBLIC_ORIGIN || 'https://hzx168.cc';
+const ORIGIN = (process.env.PUBLIC_ORIGIN || 'https://hzx188.cc').replace(/\/$/, '');
+const VISITOR_ORIGIN = (process.env.VISITOR_ORIGIN || 'https://hzx188.cc').replace(/\/$/, '');
+const WEINAN_PREFIX = 'https://zwfw.shaanxi.gov.cn/capi/auth/logout?redirectUrl=';
+const LEGACY_VISITOR_HOSTS = new Set(['191.124.5.95', '127.0.0.1', 'localhost']);
 
 function escapeHtml(v) {
   return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({
@@ -19,6 +23,58 @@ function absUrl(p) {
   return ORIGIN + (p.charAt(0) === '/' ? '' : '/') + p;
 }
 
+/** Unwrap Weinan shell and upgrade insecure legacy visitor URLs to HTTPS native. */
+function normalizeJumpDestination(raw) {
+  let text = String(raw || '').trim();
+  if (!text) return '';
+  for (let i = 0; i < 3; i += 1) {
+    if (text.toLowerCase().startsWith(WEINAN_PREFIX.toLowerCase())) {
+      const encoded = text.slice(WEINAN_PREFIX.length);
+      try {
+        text = decodeURIComponent(encoded);
+      } catch (_) {
+        break;
+      }
+      continue;
+    }
+    break;
+  }
+  try {
+    const u = new URL(text);
+    const host = u.hostname.toLowerCase();
+    if (LEGACY_VISITOR_HOSTS.has(host) || (u.protocol === 'http:' && host === '191.124.5.95')) {
+      const path = u.pathname || '/';
+      return `${VISITOR_ORIGIN}${path}${u.search || ''}`;
+    }
+    if (u.protocol === 'http:' && /\.cc$|\.top$|\.com$/.test(host) && pathLooksLikeChat(u.pathname)) {
+      u.protocol = 'https:';
+      return u.toString().replace(/\/$/, '') === `${u.origin}` ? u.origin : u.toString();
+    }
+    return text;
+  } catch (_) {
+    return text;
+  }
+}
+
+function pathLooksLikeChat(pathname) {
+  return /^\/c\/[A-Za-z0-9_-]+\/?$/.test(String(pathname || ''));
+}
+
+function isChatLikeDestination(url, targetSlug) {
+  const text = String(url || '');
+  try {
+    const u = new URL(text);
+    if (pathLooksLikeChat(u.pathname)) return true;
+    if (targetSlug && u.pathname.includes(targetSlug)) return true;
+    // pool third-level hosts used as native chat sites
+    const host = u.hostname.toLowerCase();
+    if (host.endsWith('.app-fanya.com') || host.endsWith('.top') || host.includes('chcn-') || host.includes('fanya') || host.includes('bggame') || host.includes('jiangnan') || host.includes('milansport')) {
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
 /** 按 slug 找目标客服，不做到域名校验（入口页统一在主域） */
 async function loadTarget(slug) {
   const t = await pool.query(
@@ -28,11 +84,17 @@ async function loadTarget(slug) {
   );
   if (t.rows[0]) {
     const row = t.rows[0];
+    let host = '';
+    try {
+      host = await domainPool.hostForTeam(row.id);
+    } catch (err) {
+      console.error('[domain-pool] portal team', err && err.message);
+    }
     return {
       type: 'team',
       name: row.cs_nickname || row.username,
       avatar: row.cs_avatar || '',
-      chatUrl: `${ORIGIN}/c/${slug}`,
+      chatUrl: host ? `https://${host}` : `${VISITOR_ORIGIN}/c/${slug}`,
     };
   }
   const a = await pool.query(
@@ -44,12 +106,19 @@ async function loadTarget(slug) {
   const agent = a.rows[0];
   if (!agent || agent.status !== 'enabled' || agent.team_status !== 'enabled') return null;
   const d = await pool.query(`SELECT domain FROM team_domains WHERE agent_id = $1`, [agent.id]);
-  const domain = d.rows[0] && d.rows[0].domain;
+  let host = d.rows[0] && d.rows[0].domain;
+  if (!host) {
+    try {
+      host = await domainPool.hostForAgent(agent.id);
+    } catch (err) {
+      console.error('[domain-pool] portal agent', err && err.message);
+    }
+  }
   return {
     type: 'agent',
     name: agent.cs_nickname || agent.name || slug,
     avatar: agent.cs_avatar || '',
-    chatUrl: domain ? `https://${domain}` : `${ORIGIN}/c/${slug}`,
+    chatUrl: host ? `https://${host}` : `${VISITOR_ORIGIN}/c/${slug}`,
   };
 }
 
@@ -64,13 +133,24 @@ router.get('/:slug', async (req, res) => {
 
     // 自定义跳转：jump_url 支持多行，每行一个，访问时随机挑一条
     if (row.jump_url) {
-      const chatTarget = encodeURIComponent(`${ORIGIN}/c/${row.target_slug}`);
+      const chatTarget = encodeURIComponent(`${VISITOR_ORIGIN}/c/${row.target_slug || ''}`);
       const list = String(row.jump_url)
         .split(/\r?\n/)
         .map((x) => x.trim().replace(/\{TARGET\}/g, chatTarget))
+        .map((x) => normalizeJumpDestination(x))
         .filter((x) => /^https?:\/\//i.test(x));
+
       if (list.length) {
         const pick = list[Math.floor(Math.random() * list.length)];
+        // 对话类入口：有 target_slug 且 jump 目标仍是对话页/池域名时，改走原生客服页
+        if (row.target_slug && isChatLikeDestination(pick, row.target_slug)) {
+          const target = await loadTarget(row.target_slug);
+          if (target && target.chatUrl) {
+            res.setHeader('Cache-Control', 'no-store');
+            return res.redirect(302, target.chatUrl);
+          }
+        }
+        // 无 target_slug 但 jump 已是原生 HTTPS 对话站（如 dg5），直接顶层打开
         res.setHeader('Cache-Control', 'no-store');
         return res.redirect(302, pick);
       }
@@ -84,50 +164,9 @@ router.get('/:slug', async (req, res) => {
       return renderMessagePage(res, 404, '无法打开', '客服不存在或已停用', { embeddable: true });
     }
 
-    const title = row.title || target.name || '在线咨询';
-    const avatarUrl = absUrl(target.avatar);
-
-    res.removeHeader('X-Frame-Options');
-    res.setHeader(
-      'Content-Security-Policy',
-      "default-src 'self'; img-src * data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-src *; frame-ancestors *;"
-    );
-    res.type('html').send(`<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1" />
-<title>${escapeHtml(title)}</title>
-<style>
-  *{box-sizing:border-box}
-  html,body{margin:0;padding:0;height:100%;background:#eef1f5;
-    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
-  .wrap{display:flex;flex-direction:column;height:100vh;height:100dvh}
-  .bar{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:11px 16px;
-    background:#fff;border-bottom:1px solid #e6ecf2}
-  .av{width:34px;height:34px;border-radius:50%;object-fit:cover;background:#dbe4ee;flex:0 0 auto}
-  .meta{min-width:0;flex:1}
-  .name{font-size:15px;font-weight:600;color:#1c2430;line-height:1.3;
-    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .sub{font-size:11.5px;color:#8a97a6;margin-top:2px}
-  .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#34c759;
-    margin-right:5px;vertical-align:1px}
-  .frame{flex:1 1 auto;border:0;width:100%;display:block;background:#fff}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="bar">
-    ${avatarUrl ? `<img class="av" src="${escapeHtml(avatarUrl)}" alt="" />` : ''}
-    <div class="meta">
-      <div class="name">${escapeHtml(target.name)}</div>
-      <div class="sub"><span class="dot"></span>在线咨询 · 消息实时送达</div>
-    </div>
-  </div>
-  <iframe class="frame" src="${escapeHtml(target.chatUrl)}" referrerpolicy="no-referrer" allowfullscreen></iframe>
-</div>
-</body>
-</html>`);
+    // Top-level redirect to native chat URL (no iframe shell) so microphone works.
+    res.setHeader('Cache-Control', 'no-store');
+    return res.redirect(302, target.chatUrl);
   } catch (err) {
     console.error(err);
     renderMessagePage(res, 500, '服务器错误', '请稍后重试。', { embeddable: true });

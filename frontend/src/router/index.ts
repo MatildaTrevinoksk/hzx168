@@ -1,7 +1,9 @@
+
 import { createRouter, createWebHistory } from 'vue-router'
 import { ADMIN_PATH, PRIMARY_ORIGIN, isCustomChatHost } from '@/config'
 import { useAgentSessionStore } from '@/stores/agentSession'
 import { useSessionStore } from '@/stores/session'
+import { getOperatorCode, operatorChatsPath, operatorLoginPath } from '@/utils/operatorMode'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -78,6 +80,16 @@ const router = createRouter({
           component: () => import('@/views/team/TeamDomains.vue'),
         },
         {
+          path: 'domain-pool',
+          name: 'team-domain-pool',
+          component: () => import('@/views/team/TeamPoolDomains.vue'),
+        },
+        {
+          path: 'agent-login',
+          name: 'team-agent-login',
+          component: () => import('@/views/team/TeamAgentLogins.vue'),
+        },
+        {
           path: 'hosted-accounts',
           name: 'team-hosted-accounts',
           component: () => import('@/views/team/HostedAccounts.vue'),
@@ -88,22 +100,21 @@ const router = createRouter({
           component: () => import('@/views/team/DeployLinks.vue'),
         },
         {
+          // 入口部署已下线（功能已合并到域名池），旧地址跳回对话页
           path: 'portal',
-          name: 'team-portal',
-          component: () => import('@/views/team/PortalDeploy.vue'),
+          redirect: '/home/chats',
         },
         {
           path: 'market',
-          redirect: '/home/my-sites',
+          redirect: '/home/chats',
         },
         {
           path: 'wallet',
-          redirect: '/home/my-sites',
+          redirect: '/home/chats',
         },
         {
           path: 'my-sites',
-          name: 'team-my-sites',
-          component: () => import('@/views/team/MySites.vue'),
+          redirect: '/home/chats',
         },
         {
           path: 'wechat-check',
@@ -141,13 +152,53 @@ const router = createRouter({
         },
         {
           path: 'portal',
-          name: 'admin-portal',
-          component: () => import('@/views/admin/PortalGrants.vue'),
+          redirect: `${ADMIN_PATH}/users`,
+        },
+        {
+          path: 'domain-pool',
+          name: 'admin-domain-pool',
+          component: () => import('@/views/admin/DomainPool.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'jump-integration',
+          name: 'admin-jump-integration',
+          component: () => import('@/views/admin/JumpIntegration.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'wechat-check',
+          name: 'admin-wechat-check',
+          component: () => import('@/views/admin/AdminWechatCheck.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'settings',
+          name: 'admin-settings',
+          component: () => import('@/views/admin/AdminSettings.vue'),
           meta: { requiresAdmin: true },
         },
         {
           path: 'domain-shop',
           redirect: `${ADMIN_PATH}/users`,
+        },
+      ],
+    },
+    {
+      path: '/hw/:code',
+      name: 'hw-login',
+      component: () => import('@/views/hw/HwLogin.vue'),
+      meta: { public: true },
+    },
+    {
+      path: '/hw/:code/chats',
+      component: () => import('@/views/hw/HwLayout.vue'),
+      meta: { requiresAgent: true, operator: true },
+      children: [
+        {
+          path: '',
+          name: 'hw-chats',
+          component: () => import('@/views/agent/AgentInbox.vue'),
         },
       ],
     },
@@ -176,8 +227,17 @@ router.beforeEach((to) => {
   if (to.meta.requiresAdmin && !session.isAdmin) {
     return { path: ADMIN_PATH }
   }
+  const operatorCode = agentSession.isAgent ? getOperatorCode() : ''
   if (to.meta.requiresAgent && !agentSession.isAgent) {
-    return { path: '/login' }
+    const code = String(to.params.code || '')
+    return { path: to.meta.operator && code ? operatorLoginPath(code) : '/login' }
+  }
+  // 从话务地址登录的客服只能待在话务会话页，不能进客服工作台的其他页面
+  if (operatorCode && to.path.startsWith('/agent')) {
+    return { path: operatorChatsPath(operatorCode) }
+  }
+  if (operatorCode && to.meta.operator && String(to.params.code || '') !== operatorCode) {
+    return { path: operatorChatsPath(operatorCode) }
   }
   if (to.meta.guestOnly === 'agent' && agentSession.isAgent) {
     return { path: '/agent' }
@@ -186,3 +246,4 @@ router.beforeEach((to) => {
 })
 
 export default router
+

@@ -13,6 +13,7 @@ defineProps<{
   peerName: string
   peerAvatar?: string
   peerAvatarThumb?: string
+  micBlocked?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -20,6 +21,7 @@ const emit = defineEmits<{
   reject: []
   hangup: []
   toggleMute: []
+  retryMic: []
 }>()
 </script>
 
@@ -67,6 +69,18 @@ const emit = defineEmits<{
           />
           <strong class="sheet-name">{{ peerName || '语音通话' }}</strong>
           <p class="sheet-status">{{ statusText }}</p>
+          <div v-if="micBlocked" class="mic-blocked">
+            <p class="mic-blocked-text">麦克风没有打开。先点下面的按钮重新申请。</p>
+            <button type="button" class="mic-retry" @click.stop="emit('retryMic')">重新申请麦克风</button>
+            <div class="mic-help">
+              <p>点上面的按钮后，浏览器一般会弹出「是否允许麦克风」。若没有弹窗，说明以前选过不允许，需要手动打开：</p>
+              <p>iPhone 自带浏览器：点地址栏左边的「aA」，选「网站设置」，把「麦克风」改成允许。</p>
+              <p>安卓 Chrome：点地址栏左边的锁或图标，选「权限」，把「麦克风」改成允许。</p>
+              <p>iPhone：打开手机「设置」，进入「隐私与安全性」，再进「麦克风」，确认浏览器是打开的。</p>
+              <p>在微信里打开的：打开手机「设置」，找到「微信」，确认「麦克风」是打开的。</p>
+              <p>改好后回到这里，再点一次「重新申请麦克风」。</p>
+            </div>
+          </div>
           <div class="sheet-actions">
             <template v-if="phase === 'ringing' && !outgoing">
               <button type="button" class="round-item reject" aria-label="拒绝" @click.stop="emit('reject')">
@@ -134,6 +148,57 @@ const emit = defineEmits<{
   margin: 0;
   font-size: 14px;
   color: var(--hz-muted, #6b7c78);
+}
+
+.voice-root .mic-blocked {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.voice-root .mic-blocked-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+  color: #c2410c;
+}
+
+.voice-root .mic-help {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f4f7f6;
+  box-sizing: border-box;
+  text-align: left;
+}
+
+.voice-root .mic-help p {
+  margin: 0 0 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--hz-muted, #5b6b67);
+}
+
+.voice-root .mic-help p:last-child {
+  margin-bottom: 0;
+}
+
+.voice-root button.mic-retry {
+  margin: 0;
+  padding: 10px 22px;
+  border: 0;
+  border-radius: 22px;
+  background: #0e8f82;
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .voice-root .sheet-actions {

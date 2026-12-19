@@ -1,0 +1,191 @@
+/* 188 客服端与访客端：通话弹窗收起悬浮条 + 扬声器按钮 */
+/* 收起时仅隐藏弹窗 DOM，不销毁；远端音频 <audio> 挂在 body 上，不受影响 */
+html.hzx-call-min .voice-root {
+  display: none !important;
+}
+
+.hzx-call-min-btn {
+  position: absolute;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 6px 12px 6px 9px;
+  border-radius: 18px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.hzx-call-min-btn svg { flex: none; }
+.hzx-call-min-btn--sheet {
+  top: 10px;
+  right: 10px;
+  border: 1px solid #cfe3df;
+  background: #f2f8f7;
+  color: #0b6e64;
+}
+.hzx-call-min-btn--sheet:hover { background: #e4f1ee; }
+.voice-root .sheet { position: relative; }
+.hzx-call-min-btn--connected {
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  right: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+.hzx-call-min-btn--connected:hover { background: rgba(255, 255, 255, 0.26); }
+
+/* 通话中：扬声器按钮（与原「静音 / 挂断」保持同一视觉规范） */
+.voice-root .connected-actions {
+  gap: 36px;
+}
+@media (max-width: 420px) {
+  .voice-root .connected-actions {
+    gap: 24px;
+  }
+}
+.voice-root .action.hzx-speaker-btn > .el-icon {
+  background: rgba(255, 255, 255, 0.14);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  color: #fff;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+.voice-root .action.hzx-speaker-btn.on > .el-icon {
+  background: #fff;
+  border-color: #fff;
+  color: #0b6e64;
+}
+
+.hzx-call-toast {
+  position: fixed;
+  top: calc(56px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483002;
+  max-width: min(86vw, 340px);
+  padding: 8px 14px;
+  border-radius: 18px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+.hzx-call-toast.show { opacity: 1; }
+
+.hzx-call-pill {
+  position: fixed;
+  right: 16px;
+  bottom: calc(150px + env(safe-area-inset-bottom, 0px));
+  z-index: 2147483001;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 16px);
+  padding: 6px 6px 6px 8px;
+  border-radius: 26px;
+  background: #0b3b36;
+  color: #fff;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.28);
+  font-family: inherit;
+  font-size: 13px;
+  box-sizing: border-box;
+  pointer-events: auto;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.hzx-call-pill[hidden] { display: none !important; }
+
+.hzx-call-pill__main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 2px 6px 2px 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: none;
+}
+.hzx-call-pill__dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #f5b942;
+  box-shadow: 0 0 0 0 rgba(245, 185, 66, 0.6);
+  animation: hzx-call-breathe 1.6s ease-out infinite;
+}
+.hzx-call-pill.is-connected .hzx-call-pill__dot {
+  background: #2fd07a;
+  box-shadow: 0 0 0 0 rgba(47, 208, 122, 0.65);
+  animation-name: hzx-call-breathe-green;
+}
+@keyframes hzx-call-breathe {
+  0% { box-shadow: 0 0 0 0 rgba(245, 185, 66, 0.6); }
+  100% { box-shadow: 0 0 0 8px rgba(245, 185, 66, 0); }
+}
+@keyframes hzx-call-breathe-green {
+  0% { box-shadow: 0 0 0 0 rgba(47, 208, 122, 0.65); }
+  100% { box-shadow: 0 0 0 8px rgba(47, 208, 122, 0); }
+}
+.hzx-call-pill__txt {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+.hzx-call-pill__name {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.hzx-call-pill__status {
+  opacity: 0.85;
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.hzx-call-pill__btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.hzx-call-pill__btn[hidden] { display: none !important; }
+.hzx-call-pill__btn:hover { background: rgba(255, 255, 255, 0.26); }
+.hzx-call-pill__mute.on { background: #fff; color: #0b3b36; }
+.hzx-call-pill__hang { background: #e14b4b; }
+.hzx-call-pill__hang:hover { background: #c93d3d; }
+.hzx-call-pill__accept { background: #1fae62; }
+.hzx-call-pill__accept:hover { background: #199553; }
+
+@media (max-width: 640px) {
+  .hzx-call-pill { right: 8px; bottom: calc(140px + env(safe-area-inset-bottom, 0px)); gap: 4px; }
+  .hzx-call-pill__name { max-width: 96px; }
+  .hzx-call-pill__btn { width: 34px; height: 34px; }
+}
