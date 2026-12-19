@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { Cellphone, ChatDotRound, Goods, Link, Monitor, Promotion, Search, Setting, Share, User } from '@element-plus/icons-vue'
+import { computed, onMounted } from 'vue'
+import { Cellphone, ChatDotRound, Collection, Goods, Key, Link, Search, Setting, Share, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import WorkbenchLayout from '@/components/cs/WorkbenchLayout.vue'
@@ -9,14 +9,12 @@ import { useChatSocket } from '@/composables/useChatSocket'
 import { usePresenceStore } from '@/stores/presence'
 import { armNotifySound } from '@/utils/notifySound'
 import { useTeamStore } from '@/stores/team'
-import { fetchPortalOverview } from '@/api/portal'
 
 const router = useRouter()
 const route = useRoute()
 const session = useSessionStore()
 const team = useTeamStore()
 const presence = usePresenceStore()
-const portalEnabled = ref(false)
 
 useChatSocket({
   token: () => session.state.token,
@@ -31,15 +29,15 @@ const menus = computed(() => {
   // 客服与域名
   const group1: any[] = []
   if (team.showAgentsNav) group1.push({ path: '/home/agents', label: '客服管理', icon: User })
-  group1.push({ path: '/home/domains', label: '固定域名管理', icon: Link })
+  group1.push({ path: '/home/domains', label: '固定链接', icon: Link })
+  group1.push({ path: '/home/domain-pool', label: '域名池', icon: Collection })
+  group1.push({ path: '/home/agent-login', label: '话务页登录地址', icon: Key })
   if (group1.length) items.push({ label: '客服与域名', icon: User, children: group1 })
 
   // 域名服务
   const group2: any[] = [
-    { path: '/home/my-sites', label: '我的站点', icon: Monitor },
     { path: '/home/wechat-check', label: '微信域名检测', icon: Search },
   ]
-  if (portalEnabled.value) group2.push({ path: '/home/portal', label: '入口部署', icon: Promotion })
   items.push({ label: '域名服务', icon: Goods, children: group2 })
 
   // 托管与部署
@@ -75,9 +73,6 @@ onMounted(() => {
   team.loadProfile().catch(() => {})
   team.loadAgents().catch(() => {})
   team.loadDeployNav().catch(() => {})
-  fetchPortalOverview()
-    .then((ov) => { portalEnabled.value = ov.enabled })
-    .catch(() => {})
 })
 </script>
 

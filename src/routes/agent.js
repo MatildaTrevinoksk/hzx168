@@ -1,5 +1,5 @@
 const express = require('express');
-const bcrypt = require('bcryptjs');
+const bcrypt = require('bcrypt');
 const multer = require('multer');
 const { pool } = require('../db/pool');
 const { required, requireRole, signAgentToken } = require('../middleware/auth');

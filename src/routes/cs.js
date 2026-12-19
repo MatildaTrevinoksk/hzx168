@@ -112,6 +112,7 @@ router.get('/webrtc-config', (req, res) => {
     const urls = [turnUrl];
     if (!/[?&]transport=/.test(turnUrl)) {
       urls.push(turnUrl + (turnUrl.includes('?') ? '&' : '?') + 'transport=udp');
+      urls.push(turnUrl + (turnUrl.includes('?') ? '&' : '?') + 'transport=tcp');
     }
     for (const u of urls) {
       const turn = { urls: u };

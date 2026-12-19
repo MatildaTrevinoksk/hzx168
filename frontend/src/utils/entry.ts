@@ -1,5 +1,5 @@
 /** 会话来源只记我们自己的页面，不记外站跳转或 referrer。 */
-const OFFICIAL_HOST = 'hzx168.cc'
+const OFFICIAL_HOST = 'hzx188.cc'
 
 /** 常见来源站、CDN、中间跳转，工作台里不展示这些链接。 */
 const FOREIGN_HOST_SUFFIXES = [

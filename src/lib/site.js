@@ -4,7 +4,7 @@
  * 自动建站：Nginx 虚拟主机 + Let's Encrypt 证书。
  *
  * 两种模式：
- *   embed      站点首页用 iframe 内嵌客服页（https://hzx168.cc/c/{slug}）
+ *   embed      站点首页用 iframe 内嵌客服页（http://191.124.5.95/c/{slug}）
  *   standalone 直接 302 到客服页（独立打开，不套 iframe）
  *
  * 流程：建目录 → 写 index.html → 写 nginx conf → certbot 签证书 → reload
@@ -22,7 +22,7 @@ const run = promisify(execFile);
 const SITE_ROOT = '/var/www/sites';
 const NGINX_CONF_DIR = '/etc/nginx/conf.d';
 const ACME_WEBROOT = '/var/www/acme';
-const MAIN_HOST = 'hzx168.cc';
+const MAIN_HOST = 'hzx188.cc';
 
 /** 微信拦截后废弃：与 offline / failed 分开 */
 const STATUS_WECHAT_BLOCKED = 'wechat_blocked';
@@ -346,7 +346,7 @@ async function destroy(siteId) {
   const site = r.rows[0];
   if (!site) throw new Error('站点不存在');
   if (isMainHost(site.domain)) {
-    throw new Error('主站 hzx168.cc 不能删除');
+    throw new Error('主站 hzx188.cc 不能删除');
   }
 
   await teardownAssets(site);
@@ -421,7 +421,7 @@ async function bindAgent(siteId, userId, agentId) {
   );
   if (!ag.rows[0]) throw new Error('客服不存在或已停用');
   const slug = ag.rows[0].chat_slug;
-  const url = `https://hzx168.cc/c/${slug}`;
+  const url = `http://191.124.5.95/c/${slug}`;
 
   const r = await pool.query(
     `UPDATE user_sites
@@ -460,7 +460,7 @@ async function batchDestroy(siteIds, userId) {
     if (!r.rows[0]) { out.skipped += 1; continue; }
     if (isMainHost(r.rows[0].domain)) {
       out.skipped += 1;
-      out.details.push({ id, domain: r.rows[0].domain, reason: '主站 hzx168.cc 不能删除' });
+      out.details.push({ id, domain: r.rows[0].domain, reason: '主站 hzx188.cc 不能删除' });
       continue;
     }
     try {

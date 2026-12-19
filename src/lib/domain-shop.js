@@ -543,7 +543,7 @@ async function listTeamAgents(teamId) {
     id: x.id,
     name: x.name || x.chat_slug,
     chatSlug: x.chat_slug,
-    chatUrl: `https://hzx168.cc/c/${x.chat_slug}`,
+    chatUrl: `http://191.124.5.95/c/${x.chat_slug}`,
   }));
 }
 

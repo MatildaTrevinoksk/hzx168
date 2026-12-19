@@ -1,5 +1,6 @@
 const { WebSocketServer } = require('ws');
 const jwt = require('jsonwebtoken');
+const { isTeamOrAgentTokenRevoked } = require('./middleware/auth');
 const { pool } = require('./db/pool');
 const { serializeMessage } = require('./lib/cs');
 const crypto = require('crypto');
@@ -610,12 +611,16 @@ async function authorize(token) {
     );
     const agent = rows[0];
     if (!agent || agent.status !== 'enabled' || agent.team_status !== 'enabled') throw new Error('invalid');
+    if (isTeamOrAgentTokenRevoked(payload)) throw new Error('revoked');
     return { actorType: 'agent', agentId: agent.id, teamId: agent.team_id };
   }
   const { rows } = await pool.query('SELECT * FROM users WHERE id = $1', [payload.sub]);
   const user = rows[0];
   if (!user || user.status !== 'enabled') throw new Error('invalid');
-  if (user.role === 'user') return { actorType: 'team', teamId: user.id };
+  if (user.role === 'user') {
+    if (isTeamOrAgentTokenRevoked(payload, user.role)) throw new Error('revoked');
+    return { actorType: 'team', teamId: user.id };
+  }
   if (user.role === 'super_admin') return { actorType: 'super_admin' };
   throw new Error('invalid');
 }

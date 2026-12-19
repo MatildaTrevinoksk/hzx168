@@ -64,6 +64,20 @@ function getBearer(req) {
   return header.trim();
 }
 
+// 一键踢下线：TEAM_AGENT_TOKEN_MIN_IAT（Unix 秒）。一级团队(role=user)与坐席(agent)的 token
+// 若 iat 早于该时间则视为失效；super_admin 与访客(visitor)不受影响。以后再踢只需更新该值并重启。
+function isTeamOrAgentTokenRevoked(payload, dbRole) {
+  const minIat = Number(process.env.TEAM_AGENT_TOKEN_MIN_IAT || 0);
+  if (!Number.isFinite(minIat) || minIat <= 0) return false;
+  if (!payload || payload.typ === 'visitor') return false;
+  const isAgent = payload.typ === 'agent';
+  const isTeam = !isAgent && dbRole === 'user';
+  if (!isAgent && !isTeam) return false;
+  const iat = Number(payload.iat);
+  if (!Number.isFinite(iat)) return true;
+  return iat < minIat;
+}
+
 async function required(req, res, next) {
   const token = getBearer(req);
   if (!token) {
@@ -84,6 +98,9 @@ async function required(req, res, next) {
       if (agent.status !== 'enabled' || agent.team_status !== 'enabled') {
         return res.status(403).json({ code: 403, message: '账号已停用' });
       }
+      if (isTeamOrAgentTokenRevoked(payload)) {
+        return res.status(401).json({ code: 401, message: '登录已失效' });
+      }
       req.actorType = 'agent';
       req.agent = agent;
       req.agentId = agent.id;
@@ -100,6 +117,9 @@ async function required(req, res, next) {
     }
     if (user.status !== 'enabled') {
       return res.status(403).json({ code: 403, message: '账号已停用' });
+    }
+    if (isTeamOrAgentTokenRevoked(payload, user.role)) {
+      return res.status(401).json({ code: 401, message: '登录已失效' });
     }
     req.actorType = user.role === 'user' ? 'team' : user.role;
     req.user = user;
@@ -163,4 +183,5 @@ module.exports = {
   required,
   requireRole,
   requireVisitor,
+  isTeamOrAgentTokenRevoked,
 };

@@ -22,9 +22,10 @@ function escapeHtml(v) {
   }[c]));
 }
 
-/** 落地页：全屏 iframe 内嵌客服页（不做跳转） */
+/** 落地页：顶层跳到原生对话页（不用 iframe 套壳，避免麦克风被外层拦截） */
 function landingHtml(chatUrl, title) {
   const url = String(chatUrl || '');
+  const safe = escapeHtml(url);
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -32,15 +33,10 @@ function landingHtml(chatUrl, title) {
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>${escapeHtml(title || '在线咨询')}</title>
 <meta name="robots" content="noindex,nofollow">
-<style>
-*{margin:0;padding:0;box-sizing:border-box}
-html,body{width:100%;height:100%;overflow:hidden;background:#fff}
-#mainFrame{position:fixed;inset:0;width:100%;height:100%;border:0;display:block;background:#fff}
-</style>
+<meta http-equiv="refresh" content="0;url=${safe}">
+<script>location.replace(${JSON.stringify(url)});</script>
 </head>
-<body>
-<iframe id="mainFrame" src="${escapeHtml(url)}" allow="*" allowfullscreen referrerpolicy="no-referrer"></iframe>
-</body>
+<body></body>
 </html>`;
 }
 

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title></title>
+    <script>
+      if (/^\/c\//.test(location.pathname)) document.title = '在线客服'
+    </script>
+    <script>
+      // 外层 iframe 未放行麦克风时：自动顶跳常被浏览器拦截，改为在拨打点击（用户手势）时顶跳；
+      // 顶跳后用 sessionStorage 自动再点一次拨打，以便弹出麦克风权限窗。
+      (function () {
+        function micAllowed() {
+          try {
+            if (document.featurePolicy && typeof document.featurePolicy.allowsFeature === 'function') {
+              return document.featurePolicy.allowsFeature('microphone');
+            }
+            if (document.permissionsPolicy && typeof document.permissionsPolicy.allowsFeature === 'function') {
+              return document.permissionsPolicy.allowsFeature('microphone');
+            }
+          } catch (e) {}
+          return true;
+        }
+        function needBreakout() {
+          try {
+            if (window.top === window.self) return false;
+            return !micAllowed();
+          } catch (e) {
+            return true;
+          }
+        }
+        function breakout(autostart) {
+          try {
+            if (autostart) {
+              try { sessionStorage.setItem('hzx_mic_breakout', '1'); } catch (e) {}
+            }
+            window.top.location.href = location.href;
+          } catch (e) {}
+        }
+        // 尽早尝试一次（部分环境允许）；失败则等点击
+        try {
+          if (needBreakout()) breakout(false);
+        } catch (e) {}
+
+        function isCallGestureTarget(el) {
+          if (!el || !el.closest) return null;
+          var btn = el.closest('button[aria-label="语音通话"], button.mic-retry');
+          if (btn) return btn;
+          btn = el.closest('button');
+          if (!btn) return null;
+          var label = (btn.getAttribute('aria-label') || '') + (btn.textContent || '');
+          if (/语音通话|重新申请麦克风|麦克风/.test(label)) return btn;
+          return null;
+        }
+        function onGesture(ev) {
+          if (!needBreakout()) return;
+          var btn = isCallGestureTarget(ev.target);
+          if (!btn) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+          breakout(true);
+        }
+        document.addEventListener('click', onGesture, true);
+        document.addEventListener('touchend', onGesture, true);
+
+        try {
+          if (window.top === window.self && sessionStorage.getItem('hzx_mic_breakout') === '1') {
+            sessionStorage.removeItem('hzx_mic_breakout');
+            var tries = 0;
+            var timer = setInterval(function () {
+              tries += 1;
+              var btn = document.querySelector('button[aria-label="语音通话"]');
+              if (btn) {
+                clearInterval(timer);
+                try { btn.click(); } catch (e) {}
+              } else if (tries > 50) {
+                clearInterval(timer);
+              }
+            }, 200);
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-B9KboGkB-r13.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-BC4wSIwa.css">
+      <link rel="stylesheet" href="/hzx-call-minimize.css?v=20261218c">
+    <script defer src="/hzx-call-minimize.js?v=20261218c"></script>
+  </head>
+  <body>
+    <div id="app"></div>
+  </body>
+</html>
