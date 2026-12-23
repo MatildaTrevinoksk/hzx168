@@ -91,14 +91,13 @@ const router = createRouter({
           component: () => import('@/views/team/TeamAgentLogins.vue'),
         },
         {
+          // 千问 / Netlify 托管与部署已下线
           path: 'hosted-accounts',
-          name: 'team-hosted-accounts',
-          component: () => import('@/views/team/HostedAccounts.vue'),
+          redirect: '/home/chats',
         },
         {
           path: 'deploy-links',
-          name: 'team-deploy-links',
-          component: () => import('@/views/team/DeployLinks.vue'),
+          redirect: '/home/chats',
         },
         {
           // 入口部署已下线（功能已合并到域名池），旧地址跳回对话页
@@ -146,10 +145,9 @@ const router = createRouter({
           meta: { requiresAdmin: true },
         },
         {
+          // 部署接口（千问 / Netlify）已下线
           path: 'deploy',
-          name: 'admin-deploy',
-          component: () => import('@/views/admin/DeployPlatforms.vue'),
-          meta: { requiresAdmin: true },
+          redirect: `${ADMIN_PATH}/users`,
         },
         {
           path: 'portal',

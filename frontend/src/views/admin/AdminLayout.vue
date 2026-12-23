@@ -3,7 +3,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Connection, DArrowLeft, DArrowRight, Document, Link, Menu, Search, Setting, Ticket, UserFilled } from '@element-plus/icons-vue'
+import { DArrowLeft, DArrowRight, Document, Link, Menu, Search, Setting, Ticket, UserFilled } from '@element-plus/icons-vue'
 import LogoMark from '@/components/LogoMark.vue'
 import { ADMIN_PATH } from '@/config'
 import { useSessionStore } from '@/stores/session'
@@ -18,7 +18,6 @@ const collapsed = ref(localStorage.getItem(SIDEBAR_KEY) === '1')
 const menus = [
   { path: `${ADMIN_PATH}/users`, label: '用户管理', icon: UserFilled },
   { path: `${ADMIN_PATH}/invites`, label: '邀请码', icon: Ticket },
-  { path: `${ADMIN_PATH}/deploy`, label: '部署接口', icon: Connection },
   { path: `${ADMIN_PATH}/domain-pool`, label: '域名池', icon: Link },
   { path: `${ADMIN_PATH}/jump-integration`, label: '接入文档', icon: Document },
   { path: `${ADMIN_PATH}/wechat-check`, label: '微信域名检测', icon: Search },
