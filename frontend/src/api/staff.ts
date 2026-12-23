@@ -16,6 +16,7 @@ export const teamStaffApi: StaffChatApi = {
   closeConversation: teamApi.closeConversation,
   reopenConversation: teamApi.reopenConversation,
   hideConversation: teamApi.hideConversation,
+  endAllConversations: teamApi.endAllConversations,
 }
 
 export const agentStaffApi: StaffChatApi = {
@@ -32,4 +33,5 @@ export const agentStaffApi: StaffChatApi = {
   closeConversation: agentApi.closeConversation,
   reopenConversation: agentApi.reopenConversation,
   hideConversation: agentApi.hideConversation,
+  endAllConversations: agentApi.endAllConversations,
 }

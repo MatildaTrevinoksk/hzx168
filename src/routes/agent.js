@@ -21,6 +21,7 @@ const {
   insertMessage,
   setConversationClosed,
   hideConversationForStaff,
+  hideAllConversationsForStaff,
   prepareMessageContent,
   recallMessage,
   markStaffRead,
@@ -253,6 +254,25 @@ router.post('/conversations/:id/reopen', required, requireRole('agent'), async (
   const row = await setConversationClosed(conv.id, false);
   broadcast(conv, { event: 'conversationUpdated', data: { id: conv.id, conversationId: conv.id, closedAt: null } });
   res.json({ code: 0, message: '对话已重新打开', data: { id: conv.id, closedAt: row.closed_at || null } });
+});
+
+// 全部结束：清空当前登录客服自己的会话列表（等同于对该客服逐条删除）
+router.post('/conversations/end-all', required, requireRole('agent'), async (req, res) => {
+  if (req.actorType !== 'agent' || !req.agent) {
+    return res.status(403).json({ code: 403, message: '没有权限' });
+  }
+  try {
+    const hidden = await hideAllConversationsForStaff({
+      teamId: req.teamId,
+      agentId: req.agent.id,
+      actorType: 'agent',
+      actorId: req.agent.id,
+    });
+    res.json({ code: 0, message: '已清空会话列表', data: { hidden } });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ code: 500, message: '全部结束失败' });
+  }
 });
 
 router.delete('/conversations/:id', required, requireRole('agent'), async (req, res) => {

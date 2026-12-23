@@ -37,6 +37,7 @@ const props = defineProps<{
   activeId: number | null
   showAgentMeta?: boolean
   hasMore?: boolean
+  endingAll?: boolean
 }>()
 
 // 用于 watch 的轻量标识：条数 + 首尾 id，避免深比较
@@ -53,6 +54,7 @@ const emit = defineEmits<{
   select: [item: Conversation]
   loadMore: []
   remove: [item: Conversation]
+  endAll: []
 }>()
 
 function onContextMenu(event: MouseEvent, item: Conversation) {
@@ -121,6 +123,14 @@ function visitorOnline(item: Conversation) {
           <el-icon><Search /></el-icon>
         </template>
       </el-input>
+      <el-button
+        class="end-all"
+        size="small"
+        type="danger"
+        plain
+        :loading="endingAll"
+        @click="emit('endAll')"
+      >全部结束</el-button>
     </div>
     <div ref="itemsRef" class="items" v-loading="loading" @scroll="onScroll">
       <el-empty v-if="!loading && !conversations.length" description="暂无会话" :image-size="72" />
@@ -176,6 +186,19 @@ function visitorOnline(item: Conversation) {
 .search {
   padding: 12px 12px 10px;
   border-bottom: 1px solid var(--hz-line);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.search .el-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.end-all {
+  flex: none;
+  margin-left: 0;
 }
 
 .items {

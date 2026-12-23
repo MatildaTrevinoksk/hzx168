@@ -1,12 +1,13 @@
 
-import { createRouter, createWebHistory } from 'vue-router'
-import { ADMIN_PATH, PRIMARY_ORIGIN, isCustomChatHost } from '@/config'
+import { createRouter, createWebHashHistory, createWebHistory } from 'vue-router'
+import { ADMIN_PATH, PRIMARY_ORIGIN, htmlExportConfig, isCustomChatHost } from '@/config'
 import { useAgentSessionStore } from '@/stores/agentSession'
 import { useSessionStore } from '@/stores/session'
 import { getOperatorCode, operatorChatsPath, operatorLoginPath } from '@/utils/operatorMode'
 
 const router = createRouter({
-  history: createWebHistory(),
+  // 导出的 HTML 文件用 hash 路由，文件放在任意路径/任意平台都能打开，刷新也不会 404
+  history: htmlExportConfig() ? createWebHashHistory() : createWebHistory(),
   routes: [
     {
       path: '/',
@@ -247,3 +248,17 @@ router.beforeEach((to) => {
 
 export default router
 
+
+// 导出的 HTML 客服文件：固定进入该固定链接绑定客服的对话
+{
+  const exported = htmlExportConfig()
+  if (exported) {
+    const target = `/c/${encodeURIComponent(exported.slug)}`
+    router.isReady().then(() => {
+      if (router.currentRoute.value.path !== target) void router.replace(target)
+    })
+    window.addEventListener('hashchange', () => {
+      if (router.currentRoute.value.path !== target) void router.replace(target)
+    })
+  }
+}

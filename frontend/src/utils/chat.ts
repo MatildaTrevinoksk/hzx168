@@ -1,4 +1,5 @@
 import type { ChatMessage, LastMessage, MessageType, UploadResult } from '@/types'
+import { htmlExportConfig } from '@/config'
 
 export function formatSeatQuota(value?: number | null): string {
   if (value === -1) return '不可创建'
@@ -16,13 +17,14 @@ export function canCreateSeat(seatQuota: number, enabledAgentCount: number): boo
 export function resolveMediaUrl(content: string): string {
   if (!content) return ''
   const raw = content.trim()
-  if (raw.startsWith('/uploads/')) return raw
+  const exported = htmlExportConfig()
+  if (raw.startsWith('/uploads/')) return exported ? `${exported.origin}${raw}` : raw
   if (!/^https?:\/\//i.test(raw)) return raw
   try {
     const url = new URL(raw)
     if (!url.pathname.startsWith('/uploads/')) return raw
     const mediaHost = url.hostname.replace(/^www\./, '').toLowerCase()
-    if (mediaHost === 'hzx188.cc') return `${url.pathname}${url.search}`
+    if (mediaHost === 'hzx188.cc') return exported ? `${exported.origin}${url.pathname}${url.search}` : `${url.pathname}${url.search}`
     if (typeof location !== 'undefined' && url.origin === location.origin) {
       return `${url.pathname}${url.search}`
     }
@@ -225,6 +227,11 @@ export function openCopyFallback(text: string) {
 }
 
 export function chatSocketUrl(token: string): string {
+  const exported = htmlExportConfig()
+  if (exported) {
+    const wsOrigin = exported.origin.replace(/^http/i, 'ws')
+    return `${wsOrigin}/ws/cs?token=${encodeURIComponent(token)}`
+  }
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
   return `${proto}//${location.host}/ws/cs?token=${encodeURIComponent(token)}`
 }
