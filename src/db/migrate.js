@@ -245,6 +245,7 @@ async function migrate() {
   `);
 
   await pool.query(`
+    -- 千问 / 豆包 / Netlify 已下线。表和历史行保留，访问控制不再把这些平台当作可用接口。
     CREATE TABLE IF NOT EXISTS deploy_platforms (
       id         SERIAL PRIMARY KEY,
       code       VARCHAR(32) NOT NULL UNIQUE,
