@@ -1352,6 +1352,9 @@ function startMaintenance() {
       if (summary && !summary.skipped && summary.preheated) {
         const created = (summary.preheated.created || []).length;
         console.log('[domain-pool] preheat created=' + created + ' complete=' + summary.preheated.complete);
+        if ((summary.preheated.failedDomainIds || []).length) {
+          console.log('[domain-pool] preheat skipped failed domains=' + summary.preheated.failedDomainIds.join(',') + ' next cursor=' + summary.preheated.cursor);
+        }
       }
     } catch (err) {
       console.error('[domain-pool] maintenance', err && err.message);

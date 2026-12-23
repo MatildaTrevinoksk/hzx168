@@ -111,6 +111,12 @@ export async function hideConversation(id: number): Promise<void> {
   await agentHttp.delete(`/agent/conversations/${id}`)
 }
 
+/** 全部结束：清空当前登录客服自己的会话列表 */
+export async function endAllConversations(): Promise<{ hidden: number }> {
+  const { data } = await agentHttp.post('/agent/conversations/end-all')
+  return unwrap<{ hidden: number }>(data)
+}
+
 export async function reopenConversation(id: number): Promise<{ closedAt: string | null }> {
   const { data } = await agentHttp.post(`/agent/conversations/${id}/reopen`)
   return unwrap<{ closedAt: string | null }>(data)

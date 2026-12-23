@@ -9,6 +9,7 @@ import { copyText } from '@/utils/chat'
 const team = useTeamStore()
 const loading = ref(false)
 const savingDomain = ref('')
+const downloadingDomain = ref('')
 const domains = ref<TeamDomain[]>([])
 const unavailable = ref('')
 const picks = ref<Record<string, number | null>>({})
@@ -97,6 +98,19 @@ async function assign(domain: string, agentId: number | null) {
   }
 }
 
+async function downloadHtml(row: TeamDomain) {
+  if (!row.chatSlug) return
+  downloadingDomain.value = row.domain
+  try {
+    await teamApi.downloadDomainHtml(row.domain)
+    ElMessage.success(`已下载 客服-${row.domain}.html`)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '下载失败')
+  } finally {
+    downloadingDomain.value = ''
+  }
+}
+
 async function copyLink(url: string) {
   if (!url) return
   try {
@@ -114,7 +128,7 @@ onMounted(load)
   <div class="page">
     <div class="intro">
       <h2>固定链接</h2>
-      <p>把已解析到本系统的域名分配给客服后，对话入口改为该域名根地址，例如 https://ywbpkj.top，不再带 /c/账号。原来的 hzx168.cc 对话链接会失效且不跳转；取消分配后恢复原链接。一个域名只能分给一名客服，每名客服也只能绑一个。</p>
+      <p>把已解析到本系统的域名分配给客服后，对话入口改为该域名根地址，例如 https://ywbpkj.top，不再带 /c/账号。原来的 hzx168.cc 对话链接会失效且不跳转；取消分配后恢复原链接。已分配的固定链接可以点「下载 HTML」下载对应的客服 HTML 文件，上传到其他平台或其他网站后打开，即可进入该固定链接对应的客服对话。一个域名只能分给一名客服，每名客服也只能绑一个。</p>
     </div>
 
     <el-alert v-if="unavailable" type="warning" :closable="false" :title="unavailable" class="banner" />
@@ -153,6 +167,20 @@ onMounted(load)
               <el-button type="primary" link @click="copyLink(row.chatUrl)">复制</el-button>
             </div>
             <span v-else class="muted">分配后生成</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="HTML 文件" width="130" align="center">
+          <template #default="{ row }">
+            <el-button
+              v-if="row.chatSlug"
+              class="html-download"
+              type="primary"
+              plain
+              size="small"
+              :loading="downloadingDomain === row.domain"
+              @click="downloadHtml(row)"
+            >下载 HTML</el-button>
+            <span v-else class="muted">分配后可下载</span>
           </template>
         </el-table-column>
       </el-table>

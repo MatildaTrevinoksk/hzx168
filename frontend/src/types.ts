@@ -310,6 +310,7 @@ export interface StaffChatApi {
   closeConversation(id: number): Promise<{ closedAt: string }>
   reopenConversation(id: number): Promise<{ closedAt: string | null }>
   hideConversation(id: number): Promise<void>
+  endAllConversations(): Promise<{ hidden: number }>
 }
 
 export interface TeamDomain {

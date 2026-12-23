@@ -1271,6 +1271,37 @@ async function setConversationClosed(conversationId, closed) {
   return rows[0] || null;
 }
 
+/**
+ * 全部结束 = 清空操作账号自己的会话列表：
+ * 把该账号列表里能看到的全部会话按「单条删除」(conversation_hides) 的同一方式隐藏，
+ * 只影响这个操作账号自己，不删除会话/消息，不影响对方、其他账号和访客；
+ * 之后会话再有新消息时会和单条删除一样重新出现。
+ */
+async function hideAllConversationsForStaff({ teamId, agentId, actorType, actorId }) {
+  const params = [actorType, actorId, teamId];
+  let scope = 'c.team_id = $3';
+  if (actorType === 'agent') {
+    params.push(agentId);
+    scope += ` AND c.owner_type = 'agent' AND c.owner_id = $${params.length}`;
+  } else if (actorType !== 'team') {
+    throw new Error('unsupported actor');
+  }
+  const { rows } = await pool.query(
+    `INSERT INTO conversation_hides (conversation_id, actor_type, actor_id)
+     SELECT c.id, $1::varchar, $2::int
+       FROM conversations c
+      WHERE ${scope}
+        AND NOT EXISTS (
+          SELECT 1 FROM conversation_hides h
+           WHERE h.conversation_id = c.id AND h.actor_type = $1::varchar AND h.actor_id = $2::int
+        )
+     ON CONFLICT (conversation_id, actor_type, actor_id) DO NOTHING
+     RETURNING conversation_id`,
+    params
+  );
+  return rows.length;
+}
+
 async function hideConversationForStaff(conversationId, actorType, actorId) {
   await pool.query(
     `INSERT INTO conversation_hides (conversation_id, actor_type, actor_id)
@@ -1596,6 +1627,7 @@ module.exports = {
   insertMessage,
   setConversationClosed,
   hideConversationForStaff,
+  hideAllConversationsForStaff,
   recallMessage,
   markVisitorRead,
   markStaffRead,

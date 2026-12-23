@@ -162,6 +162,34 @@ export async function assignDomain(payload: {
   return unwrap<{ list: TeamDomain[] }>(data).list
 }
 
+/** 下载固定链接对应的 HTML 客服文件（可上传到其他平台使用） */
+export async function downloadDomainHtml(domain: string): Promise<void> {
+  let res
+  try {
+    res = await http.get('/team/domains/html', { params: { domain }, responseType: 'blob', timeout: 60000 })
+  } catch (error) {
+    const data = (error as { response?: { data?: unknown } })?.response?.data
+    if (data instanceof Blob) {
+      try {
+        const parsed = JSON.parse(await data.text()) as { message?: string }
+        if (parsed && parsed.message) throw new Error(parsed.message)
+      } catch (inner) {
+        if (inner instanceof Error && inner.message && !(inner instanceof SyntaxError)) throw inner
+      }
+    }
+    throw error
+  }
+  const blob = new Blob([res.data], { type: 'text/html;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `客服-${domain}.html`
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 export async function closeConversation(id: number): Promise<{ closedAt: string }> {
   const { data } = await http.post(`/team/conversations/${id}/close`)
   return unwrap<{ closedAt: string }>(data)
@@ -169,6 +197,12 @@ export async function closeConversation(id: number): Promise<{ closedAt: string 
 
 export async function hideConversation(id: number): Promise<void> {
   await http.delete(`/team/conversations/${id}`)
+}
+
+/** 全部结束：清空当前登录账号自己的会话列表 */
+export async function endAllConversations(): Promise<{ hidden: number }> {
+  const { data } = await http.post('/team/conversations/end-all')
+  return unwrap<{ hidden: number }>(data)
 }
 
 export async function reopenConversation(id: number): Promise<{ closedAt: string | null }> {

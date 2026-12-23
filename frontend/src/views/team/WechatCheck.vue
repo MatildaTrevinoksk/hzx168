@@ -127,6 +127,45 @@ async function download(format: 'csv' | 'txt') {
   }
 }
 
+async function writeClipboard(value: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value)
+      return true
+    } catch {
+      /* fall through to the textarea copy */
+    }
+  }
+  try {
+    const area = document.createElement('textarea')
+    area.value = value
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.top = '0'
+    area.style.left = '-9999px'
+    document.body.appendChild(area)
+    area.focus()
+    area.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(area)
+    return ok
+  } catch {
+    return false
+  }
+}
+
+async function copySafeDomains() {
+  if (checking.value) return
+  const lines = items.value.filter((it) => it.kind === 'safe' && it.domain).map((it) => it.domain)
+  if (!lines.length) {
+    ElMessage.info('没有正常域名可复制')
+    return
+  }
+  const ok = await writeClipboard(lines.join('\n'))
+  if (ok) ElMessage.success(`已复制 ${lines.length} 个正常域名`)
+  else ElMessage.error('复制失败，请手动复制正常域名')
+}
+
 function clearAll() {
   if (checking.value) return
   text.value = ''
@@ -153,6 +192,7 @@ function clearAll() {
         </el-button>
         <el-button :disabled="!items.length" @click="download('csv')">下载 CSV</el-button>
         <el-button :disabled="!items.length" @click="download('txt')">下载 TXT</el-button>
+        <el-button :disabled="checking || !items.length" @click="copySafeDomains">一键复制正常域名</el-button>
       </div>
     </header>
 

@@ -44,6 +44,9 @@ let dragDepth = 0
 const remarkSaving = ref(false)
 const mobileThread = ref(false)
 const detailsOpen = ref(false)
+const endingAll = ref(false)
+// 每次「全部结束」成功后加一，用来丢弃在此之前发出、之后才返回的列表请求结果
+let listEpoch = 0
 const scroller = ref<HTMLElement>()
 const pinToBottom = ref(true)
 let searchTimer: number | null = null
@@ -193,12 +196,14 @@ async function loadList(reset = false) {
     loadingMore.value = true
     page.value += 1
   }
+  const epoch = listEpoch
   try {
     const result = await props.api.listConversations({
       keyword: keyword.value.trim() || undefined,
       page: page.value,
       pageSize,
     })
+    if (epoch !== listEpoch) return
     total.value = result.total
     const incoming = visibleList(result.list)
     if (reset) conversations.value = incoming
@@ -316,6 +321,44 @@ async function reopenConversation() {
     ElMessage.success('对话已重新打开')
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '重新打开失败')
+  }
+}
+
+async function endAllConversations() {
+  if (endingAll.value) return
+  try {
+    await ElMessageBox.confirm(
+      '全部结束会清空你账号下的所有会话，只从你自己的会话列表里去掉，不影响对方、其他账号和访客。之后这些会话再有新消息，会重新出现在列表里。确定全部结束？',
+      '全部结束',
+      {
+        type: 'warning',
+        confirmButtonText: '全部结束',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+  endingAll.value = true
+  try {
+    await props.api.endAllConversations()
+    listEpoch += 1
+    for (const row of conversations.value) hiddenStamp.set(row.id, hideStampOf(row))
+    conversations.value = []
+    total.value = 0
+    page.value = 1
+    keyword.value = ''
+    activeId.value = null
+    detail.value = null
+    messages.value = []
+    mobileThread.value = false
+    detailsOpen.value = false
+    ElMessage.success('已全部结束，会话列表已清空')
+    await loadList(true)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '全部结束失败')
+  } finally {
+    endingAll.value = false
   }
 }
 
@@ -616,11 +659,13 @@ async function syncLive() {
         else upsertMessage(message)
       }
     }
+    const epoch = listEpoch
     const result = await props.api.listConversations({
       keyword: keyword.value.trim() || undefined,
       page: 1,
       pageSize,
     })
+    if (epoch !== listEpoch) return
     total.value = result.total
     mergeList(result.list)
   } catch {
@@ -661,6 +706,8 @@ const reserveTip = computed(() => {
       :active-id="activeId"
       :show-agent-meta="showAgentMeta"
       :has-more="hasMore"
+      :ending-all="endingAll"
+      @end-all="endAllConversations"
       @search="loadList(true)"
       @update:keyword="keyword = $event; scheduleSearch()"
       @select="openConversation"

@@ -1,5 +1,5 @@
 import axios, { type AxiosInstance } from 'axios'
-import { AGENT_SESSION_KEY, SESSION_KEY } from '@/config'
+import { AGENT_SESSION_KEY, SESSION_KEY, htmlExportConfig } from '@/config'
 import { resolveMediaUrl } from '@/utils/chat'
 
 function readStoredToken(key: string): string {
@@ -31,7 +31,7 @@ function attachErrorInterceptor(client: AxiosInstance) {
 
 function createClient() {
   const client = axios.create({
-    baseURL: '/api',
+    baseURL: htmlExportConfig() ? `${htmlExportConfig()!.origin}/api` : '/api',
     timeout: 15000,
   })
   attachErrorInterceptor(client)

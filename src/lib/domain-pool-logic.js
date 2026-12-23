@@ -693,9 +693,10 @@ function poolKey(site) {
  * picked at random, and a standby avoids its own 客服's current domain
  * when another domain exists.
  */
-function planAgentLinks({ agents, sites, domains, random } = {}) {
+function planAgentLinks({ agents, sites, domains, random, startDomainId, excludeDomainIds } = {}) {
   const rand = typeof random === 'function' ? random : Math.random;
   const usableDomains = (domains || []).filter(usablePoolDomain);
+  const excluded = new Set((excludeDomainIds || []).map((id) => Number(id)));
   const usableSites = (sites || []).filter((site) => site && site.id != null && isUsableSite(site));
   const taken = new Set();
   const roles = new Map();
@@ -741,10 +742,18 @@ function planAgentLinks({ agents, sites, domains, random } = {}) {
 
   function pickDomain(avoid) {
     if (!usableDomains.length) return null;
-    const unused = usableDomains.filter((domain) => !taken.has(domain.id));
+    const unused = usableDomains.filter((domain) => !taken.has(domain.id) && !excluded.has(Number(domain.id)));
     if (unused.length) {
-      taken.add(unused[0].id);
-      return unused[0];
+      // Start from the persisted round-robin cursor so a domain that failed
+      // last time is not retried first on every tick.
+      let from = 0;
+      if (startDomainId != null) {
+        const at = unused.findIndex((domain) => Number(domain.id) >= Number(startDomainId));
+        from = at >= 0 ? at : 0;
+      }
+      const pick = unused[from];
+      taken.add(pick.id);
+      return pick;
     }
     const preferred = usableDomains.filter((domain) => !avoid.has(domain.id));
     const choices = preferred.length ? preferred : usableDomains;
@@ -783,14 +792,28 @@ function planAgentLinks({ agents, sites, domains, random } = {}) {
   };
 }
 
-async function ensureAgentSites({ agents, sites, domains, cursor, buildSite, maxRounds, random, applyRoles }) {
+async function ensureAgentSites({ agents, sites, domains, cursor, buildSite, maxRounds, random, applyRoles, maxAttempts }) {
   const rounds = Math.max(1, Number(maxRounds) || 3);
+  // Upper bound on build attempts per tick so a pool full of failing domains
+  // cannot keep one maintenance tick busy for too long.
+  const attemptLimitTotal = Math.max(rounds, Number(maxAttempts) || 12);
   let currentSites = (sites || []).slice();
   let currentDomains = (domains || []).slice();
   const created = [];
+  const failedDomainIds = new Set();
+  const attemptedDomainIds = [];
+  let attempts = 0;
+  let nextCursor = Number(cursor) || 0;
   let complete = false;
   for (let round = 0; round < rounds; round += 1) {
-    const plan = planAgentLinks({ agents, sites: currentSites, domains: currentDomains, random });
+    const plan = planAgentLinks({
+      agents,
+      sites: currentSites,
+      domains: currentDomains,
+      random,
+      startDomainId: nextCursor > 0 ? nextCursor : null,
+      excludeDomainIds: [...failedDomainIds],
+    });
     if (applyRoles) await applyRoles(plan.roles);
     for (const item of plan.roles) {
       const site = currentSites.find((row) => row.id === item.siteId);
@@ -801,8 +824,21 @@ async function ensureAgentSites({ agents, sites, domains, cursor, buildSite, max
       break;
     }
     let progressed = false;
+    let budgetHit = false;
     for (const item of plan.builds) {
-      const built = await buildSite(item);
+      if (attempts >= attemptLimitTotal) {
+        budgetHit = true;
+        break;
+      }
+      attempts += 1;
+      const domainId = item.domain && item.domain.id != null ? Number(item.domain.id) : null;
+      if (domainId != null) attemptedDomainIds.push(domainId);
+      let built = null;
+      try {
+        built = await buildSite(item);
+      } catch (_) {
+        built = null;
+      }
       if (built && built.discardedDomainId != null) {
         currentDomains = currentDomains.filter((domain) => domain.id !== built.discardedDomainId);
         progressed = true;
@@ -816,15 +852,48 @@ async function ensureAgentSites({ agents, sites, domains, cursor, buildSite, max
         });
         created.push({ ...built, agentId: built.agentId || item.agentId, role: item.role });
         progressed = true;
+      } else if (domainId != null && !(built && built.discardedDomainId != null)) {
+        // Build failed (WeChat continue/blocked, DNS or HTTPS failure):
+        // skip this domain for the rest of this tick.
+        failedDomainIds.add(domainId);
       }
     }
-    complete = planAgentLinks({ agents, sites: currentSites, domains: currentDomains, random }).complete;
-    if (complete || !progressed) break;
+    // plan.complete also counts domains merely planned for building, so judge
+    // completeness by whether any slot still needs a build.
+    const after = planAgentLinks({ agents, sites: currentSites, domains: currentDomains, random });
+    complete = after.complete && after.builds.length === 0;
+    if (complete || budgetHit) break;
+    if (!progressed) {
+      // Nothing was built. Keep going only if another domain is still untried
+      // and there is still a slot to fill.
+      const remaining = planAgentLinks({
+        agents,
+        sites: currentSites,
+        domains: currentDomains,
+        random,
+        excludeDomainIds: [...failedDomainIds],
+      });
+      if (!remaining.builds.length) break;
+    }
   }
-  if (!complete) {
-    complete = planAgentLinks({ agents, sites: currentSites, domains: currentDomains, random }).complete;
+  {
+    const finalPlan = planAgentLinks({ agents, sites: currentSites, domains: currentDomains, random });
+    complete = finalPlan.complete && finalPlan.builds.length === 0;
   }
-  return { cursor: Number(cursor) || 0, created, complete };
+  if (attemptedDomainIds.length) {
+    // Continue after the last attempted domain next tick; wrap to the start.
+    const last = attemptedDomainIds[attemptedDomainIds.length - 1];
+    const ids = (domains || []).filter(usablePoolDomain).map((domain) => Number(domain.id)).sort((a, b) => a - b);
+    const following = ids.find((id) => id > last);
+    nextCursor = following != null ? following : 0;
+  }
+  return {
+    cursor: nextCursor,
+    created,
+    complete,
+    failedDomainIds: [...failedDomainIds],
+    attempts,
+  };
 }
 
 module.exports = {

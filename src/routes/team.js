@@ -26,6 +26,7 @@ const {
   insertMessage,
   setConversationClosed,
   hideConversationForStaff,
+  hideAllConversationsForStaff,
   prepareMessageContent,
   recallMessage,
   markStaffRead,
@@ -396,6 +397,24 @@ router.post('/conversations/:id/reopen', async (req, res) => {
   res.json({ code: 0, message: '对话已重新打开', data: { id: conv.id, closedAt: row.closed_at || null } });
 });
 
+// 全部结束：清空当前登录团队账号自己的会话列表（等同于对该账号逐条删除）
+router.post('/conversations/end-all', async (req, res) => {
+  if (!req.user || req.actorType !== 'team') {
+    return res.status(403).json({ code: 403, message: '没有权限' });
+  }
+  try {
+    const hidden = await hideAllConversationsForStaff({
+      teamId: req.user.id,
+      actorType: 'team',
+      actorId: req.user.id,
+    });
+    res.json({ code: 0, message: '已清空会话列表', data: { hidden } });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ code: 500, message: '全部结束失败' });
+  }
+});
+
 router.delete('/conversations/:id', async (req, res) => {
   const conv = await conversationForStaff(Number(req.params.id), staff(req));
   if (!conv) return res.status(404).json({ code: 404, message: '会话不存在' });
@@ -441,6 +460,47 @@ router.delete('/ip-blacklist/:id', async (req, res) => {
   const row = await removeIpBlacklist(req.user.id, id);
   if (!row) return res.status(404).json({ code: 404, message: '记录不存在' });
   res.json({ code: 0, message: '已取消拉黑' });
+});
+
+// 固定链接「下载 HTML」：只能下载本团队自己的固定链接
+router.get('/domains/html', async (req, res) => {
+  const host = String((req.query && req.query.domain) || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/[/:?#].*$/, '');
+  if (!host || !/^[a-z0-9.-]{1,255}$/.test(host)) {
+    return res.status(400).json({ code: 400, message: '域名不正确' });
+  }
+  const { rows } = await pool.query(
+    `SELECT d.domain, a.chat_slug, a.status AS agent_status
+       FROM team_domains d
+       LEFT JOIN agents a ON a.id = d.agent_id
+      WHERE d.team_id = $1 AND d.domain = $2`,
+    [req.user.id, host]
+  );
+  const row = rows[0];
+  if (!row) return res.status(404).json({ code: 404, message: '固定链接不存在或不属于当前团队' });
+  if (!row.chat_slug) return res.status(400).json({ code: 400, message: '该固定链接还没有分配客服，分配后才能下载 HTML' });
+  if (row.agent_status !== 'enabled') return res.status(400).json({ code: 400, message: '该固定链接绑定的客服已停用' });
+  let html;
+  try {
+    const htmlExport = require('../lib/html-export');
+    html = htmlExport.buildFixedLinkHtml({
+      slug: row.chat_slug,
+      domain: row.domain,
+      origin: htmlExport.resolveExportOrigin(req),
+    });
+  } catch (err) {
+    console.error('[html-export]', err && err.message);
+    return res.status(500).json({ code: 500, message: '生成 HTML 失败' });
+  }
+  const asciiName = `kefu-${row.domain}.html`;
+  const utf8Name = encodeURIComponent(`客服-${row.domain}.html`);
+  res.set('Content-Type', 'text/html; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="${asciiName}"; filename*=UTF-8''${utf8Name}`);
+  res.set('Cache-Control', 'no-store');
+  res.send(html);
 });
 
 router.get('/domains', async (req, res) => {
