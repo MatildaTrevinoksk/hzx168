@@ -8,6 +8,7 @@ const {
   withAgentDomain,
 } = require('../lib/cs');
 const { getClientIp, lookupGeo } = require('../lib/geo');
+const { isTeamPlanActive } = require('../lib/plan');
 
 const router = express.Router();
 
@@ -16,7 +17,7 @@ const CODE_RE = /^[A-Za-z0-9_-]{6,32}$/;
 async function findByOperatorCode(code) {
   if (!CODE_RE.test(code || '')) return null;
   const { rows } = await pool.query(
-    `SELECT a.*, u.status AS team_status
+    `SELECT a.*, u.status AS team_status, u.plan_code AS team_plan_code, u.plan_expires_at AS team_plan_expires_at
        FROM agents a
        JOIN users u ON u.id = a.team_id
       WHERE a.operator_code = $1`,
@@ -39,7 +40,7 @@ router.get('/:code', async (req, res) => {
         operatorCode: agent.operator_code,
         name: profile.nickname || profile.name || agent.name,
         avatar: profile.avatar || '',
-        enabled: agent.status === 'enabled' && agent.team_status === 'enabled',
+        enabled: agent.status === 'enabled' && agent.team_status === 'enabled' && isTeamPlanActive({ role: 'user', plan_code: agent.team_plan_code, plan_expires_at: agent.team_plan_expires_at }),
       },
     });
   } catch (err) {
@@ -60,7 +61,7 @@ router.post('/:code/login', async (req, res) => {
       return res.status(404).json({ code: 404, message: '话务地址无效' });
     }
     const { rows } = await pool.query(
-      `SELECT a.*, u.status AS team_status
+      `SELECT a.*, u.status AS team_status, u.plan_code AS team_plan_code, u.plan_expires_at AS team_plan_expires_at
          FROM agents a
          JOIN users u ON u.id = a.team_id
         WHERE a.username = $1`,
@@ -75,6 +76,9 @@ router.post('/:code/login', async (req, res) => {
     }
     if (agent.status !== 'enabled' || agent.team_status !== 'enabled') {
       return res.status(403).json({ code: 403, message: '账号已停用' });
+    }
+    if (!isTeamPlanActive({ role: 'user', plan_code: agent.team_plan_code, plan_expires_at: agent.team_plan_expires_at })) {
+      return res.status(403).json({ code: 40301, message: '所属团队套餐未开通或已到期' });
     }
     const ip = getClientIp(req);
     const geo = await lookupGeo(ip);

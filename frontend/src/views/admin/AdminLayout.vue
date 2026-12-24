@@ -3,7 +3,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { DArrowLeft, DArrowRight, Document, Link, Menu, Search, Setting, Ticket, UserFilled } from '@element-plus/icons-vue'
+import { Connection, DArrowLeft, DArrowRight, Link, Menu, Search, Setting, Ticket, UserFilled } from '@element-plus/icons-vue'
 import LogoMark from '@/components/LogoMark.vue'
 import { ADMIN_PATH } from '@/config'
 import { useSessionStore } from '@/stores/session'
@@ -18,8 +18,8 @@ const collapsed = ref(localStorage.getItem(SIDEBAR_KEY) === '1')
 const menus = [
   { path: `${ADMIN_PATH}/users`, label: '用户管理', icon: UserFilled },
   { path: `${ADMIN_PATH}/invites`, label: '邀请码', icon: Ticket },
+  { path: `${ADMIN_PATH}/deploy`, label: '部署接口', icon: Connection },
   { path: `${ADMIN_PATH}/domain-pool`, label: '域名池', icon: Link },
-  { path: `${ADMIN_PATH}/jump-integration`, label: '接入文档', icon: Document },
   { path: `${ADMIN_PATH}/wechat-check`, label: '微信域名检测', icon: Search },
   { path: `${ADMIN_PATH}/settings`, label: '设置', icon: Setting },
 ]
@@ -159,11 +159,20 @@ async function logout() {
   position: relative;
   z-index: 2;
   width: 240px;
+  min-height: 0;
   flex: none;
   color: #fff;
   display: flex;
   flex-direction: column;
   transition: width 280ms var(--hz-side-ease);
+}
+
+.side:not(.drawer-side) {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100dvh;
+  align-self: flex-start;
 }
 
 .side.collapsed {
@@ -176,7 +185,7 @@ async function logout() {
   overflow: hidden;
   width: 100%;
   height: 100%;
-  min-height: 100vh;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: linear-gradient(180deg, #1aa394 0%, #0d8074 48%, #07574f 100%);
@@ -247,11 +256,35 @@ async function logout() {
 .menu {
   border-right: none;
   background: transparent;
-  padding: 8px 12px;
-  flex: 1;
+  padding: 8px 12px 16px;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.32) transparent;
   --el-menu-bg-color: transparent;
   --el-menu-hover-bg-color: transparent;
   --el-menu-active-color: #0b6e64;
+}
+
+.menu::-webkit-scrollbar {
+  width: 6px;
+}
+
+.menu::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.menu::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.28);
+  border-radius: 3px;
+}
+
+.menu::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.45);
 }
 
 .menu :deep(.el-menu-item) {
@@ -312,6 +345,7 @@ async function logout() {
 
 .side-foot {
   margin-top: auto;
+  flex: none;
   padding: 14px 16px 18px;
   display: flex;
   align-items: center;
@@ -401,7 +435,8 @@ async function logout() {
 }
 
 .drawer-side .side-inner {
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
 }
 
 .main {

@@ -3,6 +3,7 @@ const bcrypt = require('bcrypt');
 const multer = require('multer');
 const { pool } = require('../db/pool');
 const { required, requireRole, signAgentToken } = require('../middleware/auth');
+const { isTeamPlanActive } = require('../lib/plan');
 const {
   agentPublicProfile,
   publicAgent,
@@ -48,7 +49,7 @@ router.post('/login', async (req, res) => {
   }
   try {
     const { rows } = await pool.query(
-      `SELECT a.*, u.status AS team_status
+      `SELECT a.*, u.status AS team_status, u.plan_code AS team_plan_code, u.plan_expires_at AS team_plan_expires_at
          FROM agents a
          JOIN users u ON u.id = a.team_id
         WHERE a.username = $1`,
@@ -60,6 +61,9 @@ router.post('/login', async (req, res) => {
     }
     if (agent.status !== 'enabled' || agent.team_status !== 'enabled') {
       return res.status(403).json({ code: 403, message: '账号已停用' });
+    }
+    if (!isTeamPlanActive({ role: 'user', plan_code: agent.team_plan_code, plan_expires_at: agent.team_plan_expires_at })) {
+      return res.status(403).json({ code: 40301, message: '所属团队套餐未开通或已到期' });
     }
     const ip = getClientIp(req);
     const geo = await lookupGeo(ip);
@@ -321,6 +325,9 @@ router.delete('/ip-blacklist/:id', required, requireRole('agent'), async (req, r
   if (!row) return res.status(404).json({ code: 404, message: '记录不存在' });
   res.json({ code: 0, message: '已取消拉黑' });
 });
+
+const deployAgentRoutes = require('./deploy-agent');
+router.use(deployAgentRoutes);
 
 module.exports = router;
 

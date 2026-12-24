@@ -245,7 +245,6 @@ async function migrate() {
   `);
 
   await pool.query(`
-    -- 千问 / 豆包 / Netlify 已下线。表和历史行保留，访问控制不再把这些平台当作可用接口。
     CREATE TABLE IF NOT EXISTS deploy_platforms (
       id         SERIAL PRIMARY KEY,
       code       VARCHAR(32) NOT NULL UNIQUE,
@@ -572,6 +571,41 @@ async function migrate() {
     )
   `);
 
+
+  await pool.query(`
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_code VARCHAR(32) NOT NULL DEFAULT 'pro'
+  `);
+  await pool.query(`
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_expires_at TIMESTAMPTZ
+  `);
+  await pool.query(`
+    ALTER TABLE usdt_orders ADD COLUMN IF NOT EXISTS order_type VARCHAR(32) NOT NULL DEFAULT 'recharge'
+  `);
+  await pool.query(`
+    ALTER TABLE usdt_orders ADD COLUMN IF NOT EXISTS plan_code VARCHAR(32) NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    ALTER TABLE usdt_orders ADD COLUMN IF NOT EXISTS plan_months INTEGER NOT NULL DEFAULT 0
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS telegram_bindings (
+      id SERIAL PRIMARY KEY,
+      tg_user_id BIGINT NOT NULL UNIQUE,
+      tg_username VARCHAR(100) NOT NULL DEFAULT '',
+      tg_first_name VARCHAR(100) NOT NULL DEFAULT '',
+      user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      bound_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS telegram_states (
+      tg_user_id BIGINT PRIMARY KEY,
+      state VARCHAR(50) NOT NULL DEFAULT '',
+      payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
 }
 
 module.exports = { migrate, slug };

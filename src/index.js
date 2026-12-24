@@ -1,4 +1,6 @@
 require('dotenv').config();
+// server IPv6 unreachable: disable address family autoselection so api.telegram.org connects over IPv4
+try { require('net').setDefaultAutoSelectFamily(false); } catch (_) {}
 const http = require('http');
 const express = require('express');
 const cors = require('cors');
@@ -17,6 +19,10 @@ const domainPool = require('./lib/domain-pool');
 const jumpIntegration = require('./lib/jump-integration');
 const jumpPublicRoutes = require('./routes/jump-public');
 const poolCertSync = require('./routes/pool-cert-sync');
+const planRoutes = require('./routes/plan');
+const walletRoutes = require('./routes/wallet');
+const usdt = require('./lib/usdt');
+const telegramBot = require('./lib/telegram-bot');
 
 const app = express();
 app.disable('x-powered-by');
@@ -31,7 +37,7 @@ jumpIntegration.setTokenReader(async () => {
 });
 
 app.get('/api/health', (req, res) => {
-  res.json({ code: 0, message: 'ok', name: '花知晓管理系统' });
+  res.json({ code: 0, message: 'ok', name: 'air管理系统' });
 });
 
 app.use(async (req, res, next) => {
@@ -63,22 +69,14 @@ app.use(async (req, res, next) => {
   }
 });
 
-app.use('/api/auth', authRoutes);
-app.use('/api/admin', adminRoutes);
-app.use('/api/team', teamRoutes);
-app.use('/api/agent', agentRoutes);
-app.use('/api/hw', require('./routes/hw'));
-app.use('/api/cs', csRoutes);
-app.use('/api/deploy', deployPublicRoutes);
-app.use('/api/jump', jumpPublicRoutes);
-app.use('/api/internal/pool-certs', poolCertSync);
-const portalPublicRoutes = require('./routes/portal-public');
-app.use('/api/portal', portalPublicRoutes);
 const sites = require('./routes/sites');
-app.use('/api/team/sites', sites.teamRouter);
-app.use('/api/admin/sites', sites.adminRouter);
 const wechatCheckRoutes = require('./routes/wechat-check');
-app.use('/api/team/wechat-check', wechatCheckRoutes);
+const portalPublicRoutes = require('./routes/portal-public');
+
+app.use('/api/auth', authRoutes);
+app.use('/api/admin/plan', planRoutes.adminRouter);
+app.use('/api/admin/wallet', walletRoutes.adminRouter);
+app.use('/api/admin/sites', sites.adminRouter);
 app.use(
   '/api/admin/wechat-check',
   wechatCheckRoutes.createWechatCheckRouter({
@@ -86,6 +84,20 @@ app.use(
     downloadBase: '/api/admin/wechat-check',
   })
 );
+app.use('/api/admin', adminRoutes);
+app.use('/api/team/plan', planRoutes.teamRouter);
+app.use('/api/team/wallet', walletRoutes.teamRouter);
+app.use('/api/team/wechat-check', wechatCheckRoutes);
+app.use('/api/team/sites', sites.teamRouter);
+app.use('/api/team', teamRoutes);
+app.use('/api/agent', agentRoutes);
+app.use('/api/hw', require('./routes/hw'));
+app.use('/api/cs', csRoutes);
+app.use('/api/deploy', deployPublicRoutes);
+app.use('/api/jump', jumpPublicRoutes);
+app.use('/api/internal/pool-certs', poolCertSync);
+app.use('/api/portal', portalPublicRoutes);
+app.use('/api/telegram', telegramBot.createWebhookRouter());
 
 app.use((req, res) => {
   res.status(404).json({ code: 404, message: '接口不存在' });
@@ -102,6 +114,8 @@ async function start() {
   await migrate();
   await initGeo();
   wechatBlock.startWechatBlockCheck();
+  usdt.startUsdtMonitor();
+  telegramBot.startTelegramBot();
   domainPool.startMaintenance();
   jumpIntegration.ensureSchema().catch((err) => console.error('[jump] ensure', err && err.message));
   jumpIntegration.startHostMaintenance();
@@ -112,6 +126,7 @@ async function start() {
   });
 
   const shutdown = async (signal) => {
+    telegramBot.stopTelegramBot();
     console.log(`received ${signal}, shutting down`);
     setTimeout(() => process.exit(0), 1500).unref();
     process.exit(0);

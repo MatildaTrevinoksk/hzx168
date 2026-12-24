@@ -25,3 +25,16 @@ export async function updateSeatQuota(id: number, seatQuota: number): Promise<Pu
   const { data } = await http.patch(`/admin/users/${id}/seat-quota`, { seatQuota })
   return unwrap<PublicUser>(data)
 }
+
+export async function deleteUser(id: number): Promise<{ id: number; username: string }> {
+  const { data } = await http.delete(`/admin/users/${id}`)
+  return unwrap<{ id: number; username: string }>(data)
+}
+
+export async function resetUserPassword(
+  id: number,
+  payload: { password?: string; generate?: boolean },
+): Promise<{ id: number; username: string; password: string }> {
+  const { data } = await http.post('/admin/users/' + id + '/reset-password', payload)
+  return unwrap<{ id: number; username: string; password: string }>(data)
+}

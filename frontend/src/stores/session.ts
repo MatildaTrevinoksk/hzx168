@@ -34,6 +34,12 @@ export const useSessionStore = defineStore('session', () => {
     persist()
   }
 
+  function updateUser(patch: Partial<PublicUser>) {
+    if (!state.value.user) return
+    state.value = { ...state.value, user: { ...state.value.user, ...patch } }
+    persist()
+  }
+
   function clear() {
     state.value = { token: '', user: null }
     persist()
@@ -55,7 +61,7 @@ export const useSessionStore = defineStore('session', () => {
     applyAuth({ token: payload.token, user: payload.user })
   }
 
-  async function register(payload: { username: string; password: string; inviteCode: string }) {
+  async function register(payload: { username: string; password: string; turnstileToken: string; inviteCode?: string }) {
     const result = await authApi.register(payload)
     if (!result.user) throw new Error('注册失败')
     applyAuth({ token: result.token, user: result.user })
@@ -86,6 +92,7 @@ export const useSessionStore = defineStore('session', () => {
     isUser,
     isAdmin,
     applyAuth,
+    updateUser,
     loginUser,
     loginAdmin,
     register,

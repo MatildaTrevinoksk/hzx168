@@ -8,6 +8,7 @@ const wechatBlock = require('./wechat-block');
 const jumpIntegration = require('./jump-integration');
 const logic = require('./domain-pool-logic');
 const poolHttps = require('./pool-https');
+const domainExpiry = require('./domain-expiry');
 
 const SETTING_TOKEN = 'cloudflare_api_token';
 const SETTING_IP = 'visitor_frontend_ip';
@@ -157,7 +158,7 @@ function cfFor(token) {
 
 function reservedApex(apex) {
   const host = String(apex || '').trim().toLowerCase().replace(/^www\./, '');
-  return host === 'hzx188.cc' || host === 'localhost';
+  return host === 'hzx188.cc' || host === 'air666888.cc' || host === 'localhost';
 }
 
 function publicRow(row, binding) {
@@ -192,6 +193,8 @@ function publicRow(row, binding) {
     boundTeamUsername: bound.team_username || '',
     boundAgentName: bound.agent_name || '',
     useForTeam: !!(bound.team_id && !bound.agent_id),
+    expiresAt: row.expires_at || null,
+    expiryCheckedAt: row.expiry_checked_at || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -344,6 +347,18 @@ async function importZone({ id, name, token, ip, checkHost } = {}) {
       recordId: prev.dns_record_id,
     }).catch(() => {});
   }
+  if (saved) {
+    try {
+      const exp = await domainExpiry.lookupDomainExpiry(apex, { timeoutMs: 8000 });
+      if (exp.ok && exp.expiresAt) {
+        const upd = await pool.query(
+          'UPDATE domain_pool SET expires_at = $2, expiry_checked_at = NOW(), updated_at = NOW() WHERE id = $1 RETURNING *',
+          [saved.id, exp.expiresAt]
+        );
+        if (upd.rows[0]) saved = upd.rows[0];
+      }
+    } catch (_) {}
+  }
   if (saved && saved.usable) scheduleCertPrep(saved.id);
   return { ok: true, apex, item: publicRow(saved) };
 }
@@ -401,6 +416,21 @@ async function removeOne(id, token) {
         ok: false,
         message: 'Cloudflare 处理解析失败：' + cloudflare.redact((err && err.message) || err, token),
       };
+    }
+  }
+  if (token && row.zone_id) {
+    const siteRows = await pool.query(
+      'SELECT id, host, dns_record_id, dns_created, dns_prev FROM domain_pool_sites WHERE pool_id = $1',
+      [row.id]
+    );
+    for (const s of siteRows.rows) {
+      try {
+        if (s.dns_record_id) {
+          await cloudflare.deleteRecord({ token, zoneId: row.zone_id, recordId: s.dns_record_id });
+        } else if (s.host) {
+          await cloudflare.deleteAddressRecordsByName({ token, zoneId: row.zone_id, name: s.host });
+        }
+      } catch (_) {}
     }
   }
   await pool.query('DELETE FROM domain_pool WHERE id = $1', [row.id]);
@@ -967,12 +997,13 @@ async function createCheckedSite({ agentId, teamId, domain, token, ip }) {
 
 async function reviewActiveSites() {
   const { rows } = await pool.query(
-    `SELECT s.id, s.host, s.pool_id, s.wechat_state, s.status, p.apex
+    `SELECT s.id, s.host, s.pool_id, s.wechat_state, s.status, s.dns_record_id, p.apex, p.zone_id, p.dns_record_id AS pool_dns_record_id
        FROM domain_pool_sites s
        JOIN domain_pool p ON p.id = s.pool_id
       WHERE s.status = 'active' AND s.wechat_state = 'safe'
         AND p.usable = TRUE AND p.status = 'active'`
   );
+  const rowById = new Map(rows.map((row) => [row.id, row]));
   const sites = rows.map((row) => ({
     id: row.id,
     host: row.host,
@@ -990,6 +1021,59 @@ async function reviewActiveSites() {
       await pool.query(
         'UPDATE domain_pool_sites SET wechat_checked_at = NOW(), updated_at = NOW() WHERE id = $1',
         [action.siteId]
+      );
+    } else if (action.type === 'continue-advance') {
+      await pool.query(
+        `UPDATE domain_pool_sites
+            SET wechat_state = 'continue',
+                wechat_status = '继续访问',
+                wechat_checked_at = NOW(),
+                updated_at = NOW()
+          WHERE id = $1`,
+        [action.siteId]
+      );
+      await pool.query(
+        `UPDATE domain_pool
+            SET admitted_level = $2,
+                usable = TRUE,
+                status = 'active',
+                updated_at = NOW()
+          WHERE id = $1
+            AND (
+              ($2 = 'second' AND admitted_level IN ('third', ''))
+              OR ($2 = 'root' AND admitted_level IN ('third', 'second', ''))
+            )`,
+        [action.poolId, action.nextLevel]
+      );
+    } else if (action.type === 'continue-delete-root') {
+      const siteRow = rowById.get(action.siteId);
+      const token = await readToken().catch(() => '');
+      if (token && siteRow && siteRow.zone_id) {
+        try {
+          if (siteRow.dns_record_id) {
+            await cloudflare.deleteRecord({ token, zoneId: siteRow.zone_id, recordId: siteRow.dns_record_id });
+          }
+          await cloudflare.deleteAddressRecordsByName({ token, zoneId: siteRow.zone_id, name: siteRow.host || siteRow.apex });
+          if (siteRow.pool_dns_record_id) {
+            await cloudflare.deleteRecord({ token, zoneId: siteRow.zone_id, recordId: siteRow.pool_dns_record_id });
+          }
+        } catch (err) {
+          console.error('[domain-pool] root continue cf delete', siteRow.apex, err && err.message);
+        }
+      }
+      await pool.query('DELETE FROM domain_pool_sites WHERE id = $1', [action.siteId]);
+      await pool.query(
+        `UPDATE domain_pool
+            SET usable = FALSE,
+                status = 'rejected',
+                wechat_state = 'continue',
+                wechat_status = '继续访问',
+                reject_reason = '一级域名继续访问，已删除站点和解析',
+                dns_record_id = '',
+                dns_status = 'removed',
+                updated_at = NOW()
+          WHERE id = $1`,
+        [action.poolId]
       );
     } else if (action.type === 'unusable') {
       await pool.query(
@@ -1319,6 +1403,59 @@ async function listIssuedCerts() {
   return list;
 }
 
+
+async function removeContinueDomains() {
+  const { rows } = await pool.query(
+    `SELECT id FROM domain_pool WHERE wechat_state = 'continue' OR wechat_status = '继续访问' ORDER BY id`
+  );
+  const ids = rows.map((r) => r.id);
+  if (!ids.length) return { removedCount: 0, results: [] };
+  const results = await removeDomains(ids);
+  const removedCount = results.filter((r) => r.ok).length;
+  return { removedCount, results };
+}
+
+async function syncExpiryDates({ onlyMissing = false } = {}) {
+  const sql = onlyMissing
+    ? 'SELECT id, apex FROM domain_pool WHERE expires_at IS NULL ORDER BY id'
+    : 'SELECT id, apex FROM domain_pool ORDER BY id';
+  const { rows } = await pool.query(sql);
+  const results = [];
+  await logic.mapWithConcurrency(rows, 5, async (row) => {
+    const res = await domainExpiry.lookupDomainExpiry(row.apex, { timeoutMs: 10000 });
+    if (res.ok && res.expiresAt) {
+      await pool.query(
+        'UPDATE domain_pool SET expires_at = $2, expiry_checked_at = NOW(), updated_at = NOW() WHERE id = $1',
+        [row.id, res.expiresAt]
+      );
+      results.push({ id: row.id, apex: row.apex, ok: true, expiresAt: res.expiresAt });
+    } else {
+      await pool.query(
+        'UPDATE domain_pool SET expiry_checked_at = NOW(), updated_at = NOW() WHERE id = $1',
+        [row.id]
+      );
+      results.push({ id: row.id, apex: row.apex, ok: false, error: res.error || 'lookup failed' });
+    }
+  });
+  return { total: rows.length, updated: results.filter((r) => r.ok).length, results };
+}
+
+let lastExpiryCleanupAt = 0;
+async function cleanupExpiredDomains({ force = false } = {}) {
+  const now = Date.now();
+  if (!force && now - lastExpiryCleanupAt < 10 * 60 * 1000) return { skipped: true, removedCount: 0, results: [] };
+  lastExpiryCleanupAt = now;
+  const { rows } = await pool.query(
+    'SELECT id, apex, expires_at FROM domain_pool WHERE expires_at IS NOT NULL AND expires_at <= NOW() ORDER BY id'
+  );
+  if (!rows.length) return { skipped: false, removedCount: 0, results: [] };
+  const ids = rows.map((r) => r.id);
+  const results = await removeDomains(ids);
+  const removedCount = results.filter((r) => r.ok).length;
+  console.log('[domain-pool] auto-deleted expired domains:', removedCount, rows.map((r) => r.apex).join(','));
+  return { skipped: false, removedCount, results };
+}
+
 let maintenanceTimer = null;
 let maintenanceRunning = false;
 
@@ -1327,6 +1464,7 @@ async function maintenanceTick() {
   maintenanceRunning = true;
   const prep = prepareMissingCerts().catch((err) => console.error('[domain-pool] cert prep', err && err.message));
   try {
+    await cleanupExpiredDomains().catch((err) => console.error('[domain-pool] expiry cleanup', err && err.message));
     const reviewed = await reviewActiveSites();
     await refreshHttpsReady();
     const preheated = await preheatOnce();
@@ -1382,6 +1520,9 @@ module.exports = {
   importZones,
   recheck,
   removeDomains,
+  removeContinueDomains,
+  syncExpiryDates,
+  cleanupExpiredDomains,
   applyVisitorIp,
   ensureDefaults,
   listForTeam,

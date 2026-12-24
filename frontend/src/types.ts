@@ -36,6 +36,11 @@ export interface PublicUser {
   platformGrants?: string[]
   balanceUsdt?: number
   balanceCny?: number
+  planCode?: 'free' | 'pro'
+  planName?: string
+  planActive?: boolean
+  planPermanent?: boolean
+  planExpiresAt?: string | null
 }
 
 export interface AuthPayload {
@@ -334,3 +339,91 @@ export interface TeamAgentLink {
   chatUrl: string
   preheatUrl?: string
 }
+
+export type PlatformCode = string
+export type PlatformStatus = 'enabled' | 'disabled'
+export type HostedAccountStatus = 'enabled' | 'disabled' | 'revoked'
+export type QrSessionStatus = 'pending' | 'scanned' | 'confirmed' | 'expired' | 'cancelled'
+export type DeployLinkStatus = 'published' | 'disabled' | 'revoked'
+
+export interface AdminDeployPlatform {
+  name: string
+  status?: PlatformStatus
+  code?: string
+  hasSecret?: boolean
+  appSecret?: string
+}
+
+
+
+export interface TeamDeployPlatform {
+  code: string
+  name: string
+  status: PlatformStatus
+}
+
+export interface HostedAccount {
+  id: number
+  platform: string
+  platformName: string
+  displayName: string
+  accountName: string
+  accountId: string
+  status: HostedAccountStatus
+  usable: boolean
+  lastBoundAt?: string | null
+  createdAt: string
+  updatedAt?: string
+}
+
+export interface QrHostSession {
+  id: number
+  platform: string
+  platformName: string
+  ticket: string
+  status: QrSessionStatus
+  qrContent: string
+  expiresAt: string
+  accountId?: number | null
+  createdAt: string
+  account?: HostedAccount
+}
+
+export interface DeployTarget {
+  ownerType: OwnerType
+  ownerId: number
+  ownerName: string
+  chatSlug: string
+  chatUrl: string
+}
+
+export interface DeployLink {
+  id: number
+  platform: string
+  platformName: string
+  title: string
+  hostedAccountId: number
+  accountName: string
+  ownerType: OwnerType
+  ownerId: number
+  ownerName: string
+  chatSlug: string
+  chatUrl: string
+  publicId: string
+  embedUrl: string
+  status: DeployLinkStatus
+  usable: boolean
+  publishedAt?: string | null
+  createdAt: string
+  updatedAt?: string
+  /** 发布状态：idle 未发布 / publishing 生成中 / published 已发布 / failed 失败 */
+  publishStatus?: DeployPublishStatus
+  publishError?: string
+  publishedToPlatformAt?: string | null
+  /** 渲染模式：live 直达客服 / teaser 落地页 */
+  renderMode?: 'teaser' | 'live'
+}
+
+export type DeployPublishStatus = 'idle' | 'publishing' | 'published' | 'failed'
+
+

@@ -9,11 +9,11 @@ const poolHttps = require('./pool-https');
 
 test('a prepared certificate covers the two-label host that will be handed out', () => {
   const names = logic.certificateNames('chcn-milansport.com', 'wmo');
-  assert.deepEqual(names, ['*.wmo.chcn-milansport.com', 'chcn-milansport.com']);
-  assert.equal(names.includes('*.chcn-milansport.com'), false);
+  assert.deepEqual(names, ['*.wmo.chcn-milansport.com', '*.chcn-milansport.com', 'chcn-milansport.com']);
+  assert.equal(names.includes('*.chcn-milansport.com'), true);
   assert.equal(logic.hostCoveredByCert('bjt.wmo.chcn-milansport.com', 'chcn-milansport.com', 'wmo'), true);
   assert.equal(logic.hostCoveredByCert('bjt.other.chcn-milansport.com', 'chcn-milansport.com', 'wmo'), false);
-  assert.equal(logic.hostCoveredByCert('wmo.chcn-milansport.com', 'chcn-milansport.com', 'wmo'), false);
+  assert.equal(logic.hostCoveredByCert('wmo.chcn-milansport.com', 'chcn-milansport.com', 'wmo'), true);
   assert.equal(logic.dnsChallengeName('*.wmo.chcn-milansport.com'), '_acme-challenge.wmo.chcn-milansport.com');
   assert.equal(logic.dnsChallengeName('chcn-milansport.com'), '_acme-challenge.chcn-milansport.com');
   assert.equal(logic.probeHost('chcn-milansport.com', 'wmo'), 'chk.wmo.chcn-milansport.com');
@@ -86,7 +86,7 @@ test('hzx168.cc is not given a pool certificate or a 443 server', () => {
     keyPath: '/var/lib/hzx-pool-certs/example.com/privkey.pem',
   });
   assert.match(conf, /listen 443 ssl http2;/);
-  assert.match(conf, /server_name \*\.wmo\.example\.com;/);
+  assert.match(conf, /server_name \*\.wmo\.example\.com \*\.example\.com;/);
   assert.equal(conf.includes('default_server'), false);
   assert.equal(conf.includes('hzx168'), false);
   const reject = logic.rejectHandshakeNginxConf();

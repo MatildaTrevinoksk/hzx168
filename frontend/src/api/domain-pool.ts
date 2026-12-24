@@ -51,6 +51,8 @@ export interface DomainPoolItem {
   boundTeamUsername: string
   boundAgentName: string
   useForTeam: boolean
+  expiresAt?: string | null
+  expiryCheckedAt?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -103,3 +105,18 @@ export async function removeDomains(ids: number[]): Promise<{ id: number; apex?:
   return unwrap<{ results: { id: number; apex?: string; ok: boolean; message?: string }[] }>(data).results
 }
 
+
+export async function removeContinueDomains(): Promise<{ removedCount: number; results: { id: number; apex?: string; ok: boolean; message?: string }[] }> {
+  const { data } = await http.post('/admin/domain-pool/remove-continue', {}, slow)
+  return unwrap(data)
+}
+
+export async function syncExpiryDates(onlyMissing = false): Promise<{ total: number; updated: number }> {
+  const { data } = await http.post('/admin/domain-pool/sync-expiry', { onlyMissing }, slow)
+  return unwrap(data)
+}
+
+export async function cleanupExpiredDomains(): Promise<{ removedCount: number }> {
+  const { data } = await http.post('/admin/domain-pool/cleanup-expired', {}, slow)
+  return unwrap(data)
+}

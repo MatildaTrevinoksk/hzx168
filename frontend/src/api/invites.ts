@@ -22,3 +22,8 @@ export async function updateInviteStatus(id: number, enabled: boolean): Promise<
   const { data } = await http.patch(`/admin/invite-codes/${id}/status`, { enabled })
   return unwrap<{ id: number; status: string }>(data)
 }
+
+export async function deleteInvite(id: number): Promise<{ id: number; code: string }> {
+  const { data } = await http.delete('/admin/invite-codes/' + id)
+  return unwrap<{ id: number; code: string }>(data)
+}

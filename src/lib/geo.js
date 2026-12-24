@@ -121,15 +121,47 @@ function isValidIp(ip) {
   return version === 4 || version === 6;
 }
 
+const TRUSTED_PROXY_IPS = new Set([
+  '127.0.0.1',
+  '::1',
+  '43.224.227.184',
+  '191.124.255.69',
+  ...String(process.env.TRUSTED_PROXY_IPS || '')
+    .split(',')
+    .map((s) => normalizeIp(s))
+    .filter(Boolean),
+]);
+
+function isTrustedProxyIp(ip) {
+  const norm = normalizeIp(ip);
+  if (!norm) return true;
+  return TRUSTED_PROXY_IPS.has(norm);
+}
+
 function getClientIp(req) {
   const headers = req.headers || {};
-  const raw =
-    headers['cf-connecting-ip'] ||
-    (typeof headers['x-forwarded-for'] === 'string' ? headers['x-forwarded-for'].split(',')[0] : '') ||
-    headers['x-real-ip'] ||
-    (req.socket && req.socket.remoteAddress) ||
-    '';
-  return normalizeIp(raw);
+  const cfIp = normalizeIp(typeof headers['cf-connecting-ip'] === 'string' ? headers['cf-connecting-ip'] : '');
+  if (cfIp && isValidIp(cfIp) && !isPrivateIp(cfIp) && !isTrustedProxyIp(cfIp)) {
+    return cfIp;
+  }
+  if (typeof headers['x-forwarded-for'] === 'string' && headers['x-forwarded-for'].trim()) {
+    const list = headers['x-forwarded-for']
+      .split(',')
+      .map((part) => normalizeIp(part))
+      .filter((ip) => ip && isValidIp(ip));
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      if (!isPrivateIp(list[i]) && !isTrustedProxyIp(list[i])) {
+        return list[i];
+      }
+    }
+    if (list.length > 0) return list[0];
+  }
+  const realIp = normalizeIp(typeof headers['x-real-ip'] === 'string' ? headers['x-real-ip'] : '');
+  if (realIp && isValidIp(realIp) && !isPrivateIp(realIp) && !isTrustedProxyIp(realIp)) {
+    return realIp;
+  }
+  const sockIp = normalizeIp((req.socket && req.socket.remoteAddress) || '');
+  return realIp || sockIp || '';
 }
 
 function isPrivateIp(ip) {
@@ -208,4 +240,4 @@ async function lookupGeo(ip) {
   return result;
 }
 
-module.exports = { normalizeIp, isValidIp, getClientIp, isPrivateIp, lookupGeo, initGeo };
+module.exports = { normalizeIp, isValidIp, getClientIp, isPrivateIp, isTrustedProxyIp, lookupGeo, initGeo };

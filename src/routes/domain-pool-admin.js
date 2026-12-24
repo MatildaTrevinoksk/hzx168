@@ -116,6 +116,49 @@ router.delete('/domain-pool/:id', async (req, res) => {
   }
 });
 
+
+router.post('/domain-pool/remove-continue', async (req, res) => {
+  try {
+    const data = await domainPool.removeContinueDomains();
+    invalidateOwnEntryCache();
+    res.json({
+      code: 0,
+      message: data.removedCount ? `已删除 ${data.removedCount} 个继续访问域名` : '当前没有继续访问域名',
+      data,
+    });
+  } catch (err) {
+    fail(res, err, '删除继续访问域名失败');
+  }
+});
+
+router.post('/domain-pool/sync-expiry', async (req, res) => {
+  try {
+    const onlyMissing = !!(req.body && req.body.onlyMissing);
+    const data = await domainPool.syncExpiryDates({ onlyMissing });
+    res.json({
+      code: 0,
+      message: `已同步 ${data.updated}/${data.total} 个域名到期时间`,
+      data,
+    });
+  } catch (err) {
+    fail(res, err, '同步到期时间失败');
+  }
+});
+
+router.post('/domain-pool/cleanup-expired', async (req, res) => {
+  try {
+    const data = await domainPool.cleanupExpiredDomains({ force: true });
+    invalidateOwnEntryCache();
+    res.json({
+      code: 0,
+      message: data.removedCount ? `已删除 ${data.removedCount} 个到期域名` : '当前没有已到期域名',
+      data,
+    });
+  } catch (err) {
+    fail(res, err, '清理到期域名失败');
+  }
+});
+
 module.exports = router;
 
 

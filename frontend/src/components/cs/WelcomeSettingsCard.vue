@@ -188,7 +188,15 @@ async function clearImage() {
         <label>图片欢迎语</label>
         <div class="image-row">
           <div class="preview">
-            <img v-if="image" :src="image" alt="" />
+            <el-image
+              v-if="image"
+              :src="image"
+              fit="cover"
+              :preview-src-list="[image]"
+              preview-teleported
+              hide-on-click-modal
+              class="preview-el-img"
+            />
             <span v-else>未设置</span>
           </div>
           <div class="image-actions">
@@ -277,9 +285,12 @@ label {
   font-size: 12px;
 }
 
-.preview img {
+.preview img,
+.preview .preview-el-img,
+.preview :deep(.el-image__inner) {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  cursor: pointer;
 }
 </style>

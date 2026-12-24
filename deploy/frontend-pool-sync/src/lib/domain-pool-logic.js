@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const LABEL_RE = /^[a-z0-9]{3}$/;
 const DEFAULT_VISITOR_IP = '191.124.5.95';
-const RESERVED_APEX = new Set(['hzx188.cc', 'localhost']);
+const RESERVED_APEX = new Set(['hzx188.cc', 'air666888.cc', 'localhost']);
 
 function randomLabel(randomIndex) {
   const pick = typeof randomIndex === 'function' ? randomIndex : (n) => crypto.randomInt(n);
@@ -266,7 +266,20 @@ function validMiddle(value) {
 
 function protectedApex(apex) {
   const host = String(apex || '').trim().toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
-  return host === 'hzx168.cc' || host === 'hzx188.cc' || host === 'localhost';
+  return host === 'hzx168.cc' || host === 'hzx188.cc' || host === 'air666888.cc' || host === 'localhost';
+}
+
+function siteHostLevel(host, apex) {
+  const value = String(host || '').trim().toLowerCase().replace(/\.$/, '');
+  const root = String(apex || '').trim().toLowerCase().replace(/\.$/, '');
+  if (!value || !root) return '';
+  if (value === root) return 'root';
+  if (!value.endsWith('.' + root)) return '';
+  const prefix = value.slice(0, -(root.length + 1));
+  const labels = prefix.split('.').filter(Boolean);
+  if (labels.length === 1) return 'second';
+  if (labels.length >= 2) return 'third';
+  return '';
 }
 
 function buildSiteHost(apex, randomIndex, options) {
@@ -278,6 +291,17 @@ function buildSiteHost(apex, randomIndex, options) {
       host: root,
       url: 'https://' + root,
       level: 'root',
+    };
+  }
+  if (options && options.level === 'second') {
+    const label = randomLabel(randomIndex);
+    const host = label + '.' + root;
+    return {
+      probe: '',
+      middle: label,
+      host,
+      url: 'https://' + host,
+      level: 'second',
     };
   }
   const middle = options && options.middle ? String(options.middle).trim().toLowerCase() : randomLabel(randomIndex);
@@ -322,7 +346,7 @@ function certificateNames(apex, middle) {
   const root = String(apex || '').trim().toLowerCase();
   const label = String(middle || '').trim().toLowerCase();
   if (!root || !validMiddle(label) || protectedApex(root)) return [];
-  return ['*.' + label + '.' + root, root];
+  return ['*.' + label + '.' + root, '*.' + root, root];
 }
 
 function dnsChallengeName(identifier) {
@@ -344,9 +368,15 @@ function hostCoveredByCert(host, apex, middle) {
   if (!name || !certificateNames(root, label).length) return false;
   if (name === root) return true;
   const suffix = '.' + label + '.' + root;
-  if (!name.endsWith(suffix)) return false;
-  const probe = name.slice(0, -suffix.length);
-  return validMiddle(probe) && !probe.includes('.');
+  if (name.endsWith(suffix)) {
+    const probe = name.slice(0, -suffix.length);
+    return validMiddle(probe) && !probe.includes('.');
+  }
+  if (name.endsWith('.' + root)) {
+    const sub = name.slice(0, -(root.length + 1));
+    return validMiddle(sub) && !sub.includes('.');
+  }
+  return false;
 }
 
 function siteBuildPlan(domain) {
@@ -356,6 +386,10 @@ function siteBuildPlan(domain) {
   if (protectedApex(apex)) return skip;
   if (domain.admittedLevel === 'root') {
     return { build: true, issueCert: false, level: 'root', middle: '', apex };
+  }
+  if (domain.admittedLevel === 'second') {
+    const middle = String(domain.certMiddle || '').trim().toLowerCase();
+    return { build: true, issueCert: false, level: 'second', middle: validMiddle(middle) ? middle : '', apex };
   }
   const middle = String(domain.certMiddle || '').trim().toLowerCase();
   if (!validMiddle(middle)) return skip;
@@ -403,6 +437,7 @@ function http01HostAllowed(host) {
   if (!name || name.includes('*') || name.includes('/') || /\s/.test(name)) return false;
   if (name === 'hzx168.cc' || name.endsWith('.hzx168.cc')) return false;
   if (name === 'hzx188.cc' || name.endsWith('.hzx188.cc')) return false;
+  if (name === 'air666888.cc' || name.endsWith('.air666888.cc')) return false;
   if (name === 'localhost' || name.endsWith('.localhost')) return false;
   return /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(name);
 }
@@ -518,8 +553,9 @@ async function mapWithConcurrency(items, limit, fn) {
 function poolNginxConf({ apex, middle, certPath, keyPath, serveRoot } = {}) {
   const names = certificateNames(apex, middle);
   if (!names.length) return '';
-  const serverNames = ['*.' + String(middle).trim().toLowerCase() + '.' + String(apex).trim().toLowerCase()];
-  if (serveRoot) serverNames.push(String(apex).trim().toLowerCase());
+  const rootName = String(apex).trim().toLowerCase();
+  const serverNames = ['*.' + String(middle).trim().toLowerCase() + '.' + rootName, '*.' + rootName];
+  if (serveRoot) serverNames.push(rootName);
   const cert = String(certPath || '');
   const key = String(keyPath || '');
   if (!cert || !key || cert.includes('\n') || key.includes('\n')) return '';
@@ -651,7 +687,42 @@ async function planSiteReviews({ sites, checkHost }) {
       continue;
     }
     if (state === 'continue') {
-      actions.push({ type: 'unusable', siteId: site.id, poolId: site.poolId, state: 'continue' });
+      const level = siteHostLevel(site.host, site.apex);
+      if (level === 'third') {
+        actions.push({
+          type: 'continue-advance',
+          fromLevel: 'third',
+          nextLevel: 'second',
+          siteId: site.id,
+          poolId: site.poolId,
+          host: site.host,
+          apex: site.apex,
+          state: 'continue',
+        });
+      } else if (level === 'second') {
+        actions.push({
+          type: 'continue-advance',
+          fromLevel: 'second',
+          nextLevel: 'root',
+          siteId: site.id,
+          poolId: site.poolId,
+          host: site.host,
+          apex: site.apex,
+          state: 'continue',
+        });
+      } else if (level === 'root') {
+        actions.push({
+          type: 'continue-delete-root',
+          fromLevel: 'root',
+          siteId: site.id,
+          poolId: site.poolId,
+          host: site.host,
+          apex: site.apex,
+          state: 'continue',
+        });
+      } else {
+        actions.push({ type: 'unusable', siteId: site.id, poolId: site.poolId, state: 'continue' });
+      }
       continue;
     }
     if (state !== 'blocked') continue;
@@ -681,83 +752,218 @@ async function planSiteReviews({ sites, checkHost }) {
   return actions;
 }
 
-function selectAssignments({ agents, sites, domains, cursor }) {
-  const usable = (domains || []).filter(usablePoolDomain);
-  const byAgent = new Map();
-  for (const site of sites || []) {
-    const id = site.agentId;
-    if (!byAgent.has(id)) byAgent.set(id, []);
-    byAgent.get(id).push(site);
-  }
-  let next = Number(cursor) || 0;
-  if (next < 0) next = 0;
-  const assignments = [];
+function poolKey(site) {
+  if (site && site.poolId != null) return site.poolId;
+  return site && site.apex ? site.apex : null;
+}
+
+/**
+ * Each 客服 keeps one current site and one preheated standby site.
+ * While unused domains remain, a slot takes a domain nobody else holds.
+ * Only when every usable domain is already held does a slot share one,
+ * picked at random, and a standby avoids its own 客服's current domain
+ * when another domain exists.
+ */
+function planAgentLinks({ agents, sites, domains, random, startDomainId, excludeDomainIds } = {}) {
+  const rand = typeof random === 'function' ? random : Math.random;
+  const usableDomains = (domains || []).filter(usablePoolDomain);
+  const excluded = new Set((excludeDomainIds || []).map((id) => Number(id)));
+  const usableSites = (sites || []).filter((site) => site && site.id != null && isUsableSite(site));
+  const taken = new Set();
+  const roles = new Map();
+  const chosen = new Map();
+
+  const unusedLeft = () => usableDomains.some((domain) => !taken.has(domain.id));
+
   for (const agent of agents || []) {
-    const owned = byAgent.get(agent.id) || [];
-    if (owned.some(isUsableSite)) continue;
-    if (!usable.length) {
-      assignments.push({ agentId: agent.id, teamId: agent.teamId, domain: null });
-      continue;
+    const owned = usableSites.filter((site) => site.agentId === agent.id);
+    let pick = owned.find((site) => site.siteRole === 'current' && !taken.has(poolKey(site)))
+      || owned.find((site) => !taken.has(poolKey(site)));
+    if (!pick && !unusedLeft()) {
+      pick = owned.find((site) => site.siteRole === 'current') || owned[0];
     }
-    const index = next % usable.length;
-    assignments.push({
-      agentId: agent.id,
-      teamId: agent.teamId,
-      domain: usable[index],
-    });
-    next = (index + 1) % usable.length;
+    const state = { current: null, standby: null };
+    if (pick) {
+      state.current = pick;
+      roles.set(pick.id, 'current');
+      if (poolKey(pick) != null) taken.add(poolKey(pick));
+    }
+    chosen.set(agent.id, state);
   }
-  return { assignments, cursor: next };
+
+  for (const agent of agents || []) {
+    const state = chosen.get(agent.id);
+    const currentKey = state.current ? poolKey(state.current) : null;
+    const owned = usableSites.filter((site) => site.agentId === agent.id && roles.get(site.id) !== 'current');
+    let pick = owned.find((site) => site.siteRole === 'standby' && !taken.has(poolKey(site)) && poolKey(site) !== currentKey)
+      || owned.find((site) => !taken.has(poolKey(site)) && poolKey(site) !== currentKey);
+    if (!pick && !unusedLeft()) {
+      pick = owned.find((site) => poolKey(site) !== currentKey) || owned[0];
+    }
+    if (pick) {
+      state.standby = pick;
+      roles.set(pick.id, 'standby');
+      if (poolKey(pick) != null) taken.add(poolKey(pick));
+    }
+  }
+
+  for (const site of usableSites) {
+    if (!roles.has(site.id)) roles.set(site.id, 'extra');
+  }
+
+  function pickDomain(avoid) {
+    if (!usableDomains.length) return null;
+    const unused = usableDomains.filter((domain) => !taken.has(domain.id) && !excluded.has(Number(domain.id)));
+    if (unused.length) {
+      // Start from the persisted round-robin cursor so a domain that failed
+      // last time is not retried first on every tick.
+      let from = 0;
+      if (startDomainId != null) {
+        const at = unused.findIndex((domain) => Number(domain.id) >= Number(startDomainId));
+        from = at >= 0 ? at : 0;
+      }
+      const pick = unused[from];
+      taken.add(pick.id);
+      return pick;
+    }
+    const preferred = usableDomains.filter((domain) => !avoid.has(domain.id));
+    const choices = preferred.length ? preferred : usableDomains;
+    const index = Math.min(choices.length - 1, Math.floor(rand() * choices.length));
+    return choices[Math.max(0, index)];
+  }
+
+  const builds = [];
+  for (const agent of agents || []) {
+    const state = chosen.get(agent.id);
+    if (state.current) continue;
+    const domain = pickDomain(new Set());
+    if (!domain) continue;
+    state.current = { poolId: domain.id };
+    builds.push({ agentId: agent.id, teamId: agent.teamId, domain, role: 'current' });
+  }
+  for (const agent of agents || []) {
+    const state = chosen.get(agent.id);
+    if (state.standby) continue;
+    const avoid = new Set();
+    if (state.current && poolKey(state.current) != null) avoid.add(poolKey(state.current));
+    const domain = pickDomain(avoid);
+    if (!domain) continue;
+    state.standby = { poolId: domain.id };
+    builds.push({ agentId: agent.id, teamId: agent.teamId, domain, role: 'standby' });
+  }
+
+  const complete = (agents || []).every((agent) => {
+    const state = chosen.get(agent.id);
+    return !!(state && state.current && state.standby);
+  });
+  return {
+    roles: [...roles.entries()].map(([siteId, role]) => ({ siteId, role })),
+    builds,
+    complete,
+  };
 }
 
-function agentCovered(agentId, sites) {
-  return (sites || []).some((site) => site.agentId === agentId && isUsableSite(site));
-}
-
-async function ensureAgentSites({ agents, sites, domains, cursor, buildSite, maxRounds }) {
+async function ensureAgentSites({ agents, sites, domains, cursor, buildSite, maxRounds, random, applyRoles, maxAttempts }) {
   const rounds = Math.max(1, Number(maxRounds) || 3);
+  // Upper bound on build attempts per tick so a pool full of failing domains
+  // cannot keep one maintenance tick busy for too long.
+  const attemptLimitTotal = Math.max(rounds, Number(maxAttempts) || 12);
   let currentSites = (sites || []).slice();
   let currentDomains = (domains || []).slice();
-  let currentCursor = Number(cursor) || 0;
   const created = [];
+  const failedDomainIds = new Set();
+  const attemptedDomainIds = [];
+  let attempts = 0;
+  let nextCursor = Number(cursor) || 0;
+  let complete = false;
   for (let round = 0; round < rounds; round += 1) {
-    if ((agents || []).every((agent) => agentCovered(agent.id, currentSites))) {
-      return { cursor: currentCursor, created, complete: true };
-    }
-    const plan = selectAssignments({
+    const plan = planAgentLinks({
       agents,
       sites: currentSites,
       domains: currentDomains,
-      cursor: currentCursor,
+      random,
+      startDomainId: nextCursor > 0 ? nextCursor : null,
+      excludeDomainIds: [...failedDomainIds],
     });
-    const pending = plan.assignments.filter((item) => item.domain);
-    if (!pending.length) {
-      return {
-        cursor: currentCursor,
-        created,
-        complete: (agents || []).every((agent) => agentCovered(agent.id, currentSites)),
-      };
+    if (applyRoles) await applyRoles(plan.roles);
+    for (const item of plan.roles) {
+      const site = currentSites.find((row) => row.id === item.siteId);
+      if (site) site.siteRole = item.role;
     }
-    currentCursor = plan.cursor;
+    if (!plan.builds.length) {
+      complete = plan.complete;
+      break;
+    }
     let progressed = false;
-    for (const item of pending) {
-      const built = await buildSite(item);
+    let budgetHit = false;
+    for (const item of plan.builds) {
+      if (attempts >= attemptLimitTotal) {
+        budgetHit = true;
+        break;
+      }
+      attempts += 1;
+      const domainId = item.domain && item.domain.id != null ? Number(item.domain.id) : null;
+      if (domainId != null) attemptedDomainIds.push(domainId);
+      let built = null;
+      try {
+        built = await buildSite(item);
+      } catch (_) {
+        built = null;
+      }
       if (built && built.discardedDomainId != null) {
         currentDomains = currentDomains.filter((domain) => domain.id !== built.discardedDomainId);
         progressed = true;
       }
       if (built && isUsableSite(built)) {
-        currentSites.push({ ...built, agentId: built.agentId || item.agentId });
-        created.push({ ...built, agentId: built.agentId || item.agentId });
+        currentSites.push({
+          ...built,
+          agentId: built.agentId || item.agentId,
+          poolId: built.poolId != null ? built.poolId : item.domain.id,
+          siteRole: item.role,
+        });
+        created.push({ ...built, agentId: built.agentId || item.agentId, role: item.role });
         progressed = true;
+      } else if (domainId != null && !(built && built.discardedDomainId != null)) {
+        // Build failed (WeChat continue/blocked, DNS or HTTPS failure):
+        // skip this domain for the rest of this tick.
+        failedDomainIds.add(domainId);
       }
     }
-    if (!progressed) break;
+    // plan.complete also counts domains merely planned for building, so judge
+    // completeness by whether any slot still needs a build.
+    const after = planAgentLinks({ agents, sites: currentSites, domains: currentDomains, random });
+    complete = after.complete && after.builds.length === 0;
+    if (complete || budgetHit) break;
+    if (!progressed) {
+      // Nothing was built. Keep going only if another domain is still untried
+      // and there is still a slot to fill.
+      const remaining = planAgentLinks({
+        agents,
+        sites: currentSites,
+        domains: currentDomains,
+        random,
+        excludeDomainIds: [...failedDomainIds],
+      });
+      if (!remaining.builds.length) break;
+    }
+  }
+  {
+    const finalPlan = planAgentLinks({ agents, sites: currentSites, domains: currentDomains, random });
+    complete = finalPlan.complete && finalPlan.builds.length === 0;
+  }
+  if (attemptedDomainIds.length) {
+    // Continue after the last attempted domain next tick; wrap to the start.
+    const last = attemptedDomainIds[attemptedDomainIds.length - 1];
+    const ids = (domains || []).filter(usablePoolDomain).map((domain) => Number(domain.id)).sort((a, b) => a - b);
+    const following = ids.find((id) => id > last);
+    nextCursor = following != null ? following : 0;
   }
   return {
-    cursor: currentCursor,
+    cursor: nextCursor,
     created,
-    complete: (agents || []).every((agent) => agentCovered(agent.id, currentSites)),
+    complete,
+    failedDomainIds: [...failedDomainIds],
+    attempts,
   };
 }
 
@@ -767,6 +973,7 @@ module.exports = {
   RESERVED_APEX,
   randomLabel,
   buildCheckHost,
+  siteHostLevel,
   buildSiteHost,
   validMiddle,
   protectedApex,
@@ -799,7 +1006,7 @@ module.exports = {
   usablePoolDomain,
   reviewThirdLevelBlock,
   planSiteReviews,
-  selectAssignments,
+  planAgentLinks,
   ensureAgentSites,
 };
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { Document, Picture, VideoPlay } from '@element-plus/icons-vue'
 import type { ChatMessage } from '@/types'
 import CsAvatar from '@/components/cs/CsAvatar.vue'
@@ -56,6 +57,14 @@ function mediaThumb(message: ChatMessage) {
   return resolveMediaUrl(message.thumb || message.content)
 }
 
+const previewImageRef = ref<{ showPreview?: () => void } | null>(null)
+
+function openImagePreview() {
+  if (previewImageRef.value?.showPreview) {
+    previewImageRef.value.showPreview()
+  }
+}
+
 function fileName(message: ChatMessage) {
   if (message.type === 'file' && message.fileName) return message.fileName
   const raw = (message.content || '').split('?')[0]
@@ -92,17 +101,19 @@ function fileName(message: ChatMessage) {
         </template>
         <div v-else-if="message.type === 'image' || message.type === 'image_text'" class="attach" :class="{ combo: !!comboCaption() }">
           <el-image
+            ref="previewImageRef"
             :src="mediaThumb(message)"
             :fit="comboCaption() ? 'contain' : 'cover'"
             class="thumb"
             :preview-src-list="[mediaSrc(message)]"
             preview-teleported
+            hide-on-click-modal
           >
             <template #placeholder>
-              <div class="thumb-fallback"></div>
+              <div class="thumb-fallback" @click="openImagePreview"></div>
             </template>
             <template #error>
-              <div class="thumb-fallback">
+              <div class="thumb-fallback" @click="openImagePreview">
                 <el-icon><Picture /></el-icon>
               </div>
             </template>
@@ -113,7 +124,7 @@ function fileName(message: ChatMessage) {
               <template v-else>{{ part.text }}</template>
             </template>
           </p>
-          <div v-else class="attach-meta">
+          <div v-else class="attach-meta clickable" role="button" tabindex="0" @click="openImagePreview" @keydown.enter.prevent="openImagePreview">
             <strong>图片</strong>
             <span>{{ fileName(message) }}</span>
             <em>点击预览</em>
@@ -285,6 +296,18 @@ function fileName(message: ChatMessage) {
   flex-direction: column;
   justify-content: center;
   gap: 2px;
+}
+
+.attach-meta.clickable {
+  cursor: pointer;
+}
+
+.attach-meta.clickable em {
+  color: var(--hz-primary);
+}
+
+.thumb {
+  cursor: pointer;
 }
 
 .attach-meta strong {
