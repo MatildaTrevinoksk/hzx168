@@ -31,7 +31,7 @@ const drawer = ref(false)
 const collapsed = ref(localStorage.getItem(props.storageKey) === '1')
 
 // 只作初始展开，不要用会变的 key / computed 去重挂菜单，否则点一级菜单会整栏重绘、又卡又慢
-const defaultOpeneds = ['客服与域名', '域名服务', '托管与部署']
+const defaultOpeneds = ['客服与域名', '域名服务', '托管与部署', '套餐与充值']
 const active = computed(() => route.path)
 const pageTitle = computed(() => {
   const all: { path: string; label: string }[] = []
@@ -153,7 +153,7 @@ function toggleCollapse() {
         </div>
       </header>
       <section class="content">
-        <RouterView />
+        <slot><RouterView /></slot>
       </section>
     </div>
 
@@ -210,6 +210,7 @@ function toggleCollapse() {
 <style scoped>
 .layout {
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   display: flex;
   background: var(--hz-bg);
@@ -220,6 +221,8 @@ function toggleCollapse() {
   position: relative;
   z-index: 2;
   width: 240px;
+  height: 100%;
+  min-height: 0;
   flex: none;
   color: #fff;
   display: flex;
@@ -308,11 +311,35 @@ function toggleCollapse() {
 .menu {
   border-right: none;
   background: transparent;
-  padding: 8px 12px;
-  flex: 1;
+  padding: 8px 12px 16px;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.32) transparent;
   --el-menu-bg-color: transparent;
   --el-menu-hover-bg-color: transparent;
   --el-menu-active-color: #0b6e64;
+}
+
+.menu::-webkit-scrollbar {
+  width: 6px;
+}
+
+.menu::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.menu::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.28);
+  border-radius: 3px;
+}
+
+.menu::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.45);
 }
 
 /* 一级菜单展开/收起不要走高度动画，避免卡顿 */
@@ -454,6 +481,7 @@ function toggleCollapse() {
 
 .side-foot {
   margin-top: auto;
+  flex: none;
   padding: 14px 16px 18px;
   display: flex;
   align-items: center;
@@ -543,7 +571,8 @@ function toggleCollapse() {
 }
 
 .drawer-side .side-inner {
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
 }
 
 .main {

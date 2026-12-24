@@ -212,7 +212,25 @@ async function applyCleanup({ token, zoneId, plan, recordId, prev, fetchImpl } =
   return { action: 'left' };
 }
 
+
+async function deleteAddressRecordsByName({ token, zoneId, name, fetchImpl } = {}) {
+  if (!zoneId || !name) return { deleted: 0 };
+  const listed = await cfRequest({
+    token,
+    fetchImpl,
+    path: '/zones/' + encodeURIComponent(zoneId) + '/dns_records?type=A&name=' + encodeURIComponent(name),
+  });
+  const matches = (listed.result || []).filter((row) => row && row.type === 'A' && sameName(row.name, name));
+  let deleted = 0;
+  for (const row of matches) {
+    const res = await deleteRecord({ token, zoneId, recordId: String(row.id), fetchImpl });
+    if (res.action === 'deleted') deleted += 1;
+  }
+  return { deleted };
+}
+
 module.exports = {
+  deleteAddressRecordsByName,
   CF_API,
   redact,
   listZones,

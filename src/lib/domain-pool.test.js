@@ -603,3 +603,27 @@ test('preheat does not build a site or apply for a certificate before HTTPS is r
   assert.equal(plan.middle, 'wmo');
 });
 
+
+test('continue progression third -> second -> root -> delete', async () => {
+  assert.equal(logic.siteHostLevel('abc.def.example.com', 'example.com'), 'third');
+  assert.equal(logic.siteHostLevel('def.example.com', 'example.com'), 'second');
+  assert.equal(logic.siteHostLevel('example.com', 'example.com'), 'root');
+
+  const actions = await logic.planSiteReviews({
+    sites: [
+      { id: 1, poolId: 10, host: 'abc.def.example.com', apex: 'example.com', wechatState: 'safe', status: 'active' },
+      { id: 2, poolId: 11, host: 'def.example2.com', apex: 'example2.com', wechatState: 'safe', status: 'active' },
+      { id: 3, poolId: 12, host: 'example3.com', apex: 'example3.com', wechatState: 'safe', status: 'active' },
+    ],
+    checkHost: async () => ({ state: 'continue', detail: '继续访问' }),
+  });
+  assert.equal(actions[0].type, 'continue-advance');
+  assert.equal(actions[0].nextLevel, 'second');
+  assert.equal(actions[1].type, 'continue-advance');
+  assert.equal(actions[1].nextLevel, 'root');
+  assert.equal(actions[2].type, 'continue-delete-root');
+
+  const secondHost = logic.buildSiteHost('example.com', () => 0, { level: 'second' });
+  assert.equal(secondHost.host, 'aaa.example.com');
+  assert.equal(secondHost.level, 'second');
+});

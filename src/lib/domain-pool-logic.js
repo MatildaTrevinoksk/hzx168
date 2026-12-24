@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const LABEL_RE = /^[a-z0-9]{3}$/;
 const DEFAULT_VISITOR_IP = '191.124.5.95';
-const RESERVED_APEX = new Set(['hzx188.cc', 'localhost']);
+const RESERVED_APEX = new Set(['hzx188.cc', 'air666888.cc', 'localhost']);
 
 function randomLabel(randomIndex) {
   const pick = typeof randomIndex === 'function' ? randomIndex : (n) => crypto.randomInt(n);
@@ -266,7 +266,20 @@ function validMiddle(value) {
 
 function protectedApex(apex) {
   const host = String(apex || '').trim().toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
-  return host === 'hzx168.cc' || host === 'hzx188.cc' || host === 'localhost';
+  return host === 'hzx168.cc' || host === 'hzx188.cc' || host === 'air666888.cc' || host === 'localhost';
+}
+
+function siteHostLevel(host, apex) {
+  const value = String(host || '').trim().toLowerCase().replace(/\.$/, '');
+  const root = String(apex || '').trim().toLowerCase().replace(/\.$/, '');
+  if (!value || !root) return '';
+  if (value === root) return 'root';
+  if (!value.endsWith('.' + root)) return '';
+  const prefix = value.slice(0, -(root.length + 1));
+  const labels = prefix.split('.').filter(Boolean);
+  if (labels.length === 1) return 'second';
+  if (labels.length >= 2) return 'third';
+  return '';
 }
 
 function buildSiteHost(apex, randomIndex, options) {
@@ -278,6 +291,17 @@ function buildSiteHost(apex, randomIndex, options) {
       host: root,
       url: 'https://' + root,
       level: 'root',
+    };
+  }
+  if (options && options.level === 'second') {
+    const label = randomLabel(randomIndex);
+    const host = label + '.' + root;
+    return {
+      probe: '',
+      middle: label,
+      host,
+      url: 'https://' + host,
+      level: 'second',
     };
   }
   const middle = options && options.middle ? String(options.middle).trim().toLowerCase() : randomLabel(randomIndex);
@@ -322,7 +346,7 @@ function certificateNames(apex, middle) {
   const root = String(apex || '').trim().toLowerCase();
   const label = String(middle || '').trim().toLowerCase();
   if (!root || !validMiddle(label) || protectedApex(root)) return [];
-  return ['*.' + label + '.' + root, root];
+  return ['*.' + label + '.' + root, '*.' + root, root];
 }
 
 function dnsChallengeName(identifier) {
@@ -344,9 +368,15 @@ function hostCoveredByCert(host, apex, middle) {
   if (!name || !certificateNames(root, label).length) return false;
   if (name === root) return true;
   const suffix = '.' + label + '.' + root;
-  if (!name.endsWith(suffix)) return false;
-  const probe = name.slice(0, -suffix.length);
-  return validMiddle(probe) && !probe.includes('.');
+  if (name.endsWith(suffix)) {
+    const probe = name.slice(0, -suffix.length);
+    return validMiddle(probe) && !probe.includes('.');
+  }
+  if (name.endsWith('.' + root)) {
+    const sub = name.slice(0, -(root.length + 1));
+    return validMiddle(sub) && !sub.includes('.');
+  }
+  return false;
 }
 
 function siteBuildPlan(domain) {
@@ -356,6 +386,10 @@ function siteBuildPlan(domain) {
   if (protectedApex(apex)) return skip;
   if (domain.admittedLevel === 'root') {
     return { build: true, issueCert: false, level: 'root', middle: '', apex };
+  }
+  if (domain.admittedLevel === 'second') {
+    const middle = String(domain.certMiddle || '').trim().toLowerCase();
+    return { build: true, issueCert: false, level: 'second', middle: validMiddle(middle) ? middle : '', apex };
   }
   const middle = String(domain.certMiddle || '').trim().toLowerCase();
   if (!validMiddle(middle)) return skip;
@@ -403,6 +437,7 @@ function http01HostAllowed(host) {
   if (!name || name.includes('*') || name.includes('/') || /\s/.test(name)) return false;
   if (name === 'hzx168.cc' || name.endsWith('.hzx168.cc')) return false;
   if (name === 'hzx188.cc' || name.endsWith('.hzx188.cc')) return false;
+  if (name === 'air666888.cc' || name.endsWith('.air666888.cc')) return false;
   if (name === 'localhost' || name.endsWith('.localhost')) return false;
   return /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(name);
 }
@@ -518,8 +553,9 @@ async function mapWithConcurrency(items, limit, fn) {
 function poolNginxConf({ apex, middle, certPath, keyPath, serveRoot } = {}) {
   const names = certificateNames(apex, middle);
   if (!names.length) return '';
-  const serverNames = ['*.' + String(middle).trim().toLowerCase() + '.' + String(apex).trim().toLowerCase()];
-  if (serveRoot) serverNames.push(String(apex).trim().toLowerCase());
+  const rootName = String(apex).trim().toLowerCase();
+  const serverNames = ['*.' + String(middle).trim().toLowerCase() + '.' + rootName, '*.' + rootName];
+  if (serveRoot) serverNames.push(rootName);
   const cert = String(certPath || '');
   const key = String(keyPath || '');
   if (!cert || !key || cert.includes('\n') || key.includes('\n')) return '';
@@ -651,7 +687,42 @@ async function planSiteReviews({ sites, checkHost }) {
       continue;
     }
     if (state === 'continue') {
-      actions.push({ type: 'unusable', siteId: site.id, poolId: site.poolId, state: 'continue' });
+      const level = siteHostLevel(site.host, site.apex);
+      if (level === 'third') {
+        actions.push({
+          type: 'continue-advance',
+          fromLevel: 'third',
+          nextLevel: 'second',
+          siteId: site.id,
+          poolId: site.poolId,
+          host: site.host,
+          apex: site.apex,
+          state: 'continue',
+        });
+      } else if (level === 'second') {
+        actions.push({
+          type: 'continue-advance',
+          fromLevel: 'second',
+          nextLevel: 'root',
+          siteId: site.id,
+          poolId: site.poolId,
+          host: site.host,
+          apex: site.apex,
+          state: 'continue',
+        });
+      } else if (level === 'root') {
+        actions.push({
+          type: 'continue-delete-root',
+          fromLevel: 'root',
+          siteId: site.id,
+          poolId: site.poolId,
+          host: site.host,
+          apex: site.apex,
+          state: 'continue',
+        });
+      } else {
+        actions.push({ type: 'unusable', siteId: site.id, poolId: site.poolId, state: 'continue' });
+      }
       continue;
     }
     if (state !== 'blocked') continue;
@@ -902,6 +973,7 @@ module.exports = {
   RESERVED_APEX,
   randomLabel,
   buildCheckHost,
+  siteHostLevel,
   buildSiteHost,
   validMiddle,
   protectedApex,

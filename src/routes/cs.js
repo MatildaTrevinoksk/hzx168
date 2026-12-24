@@ -25,7 +25,8 @@ const {
   getVisitorReserve,
   saveVisitorReserve,
 } = require('../lib/cs');
-const { getClientIp, isValidIp, lookupGeo } = require('../lib/geo');
+const net = require('net');
+const { getClientIp, isValidIp, isPrivateIp, isTrustedProxyIp, lookupGeo } = require('../lib/geo');
 const { broadcast } = require('../ws');
 
 async function rejectIfBlocked(req, res, teamId) {
@@ -77,10 +78,38 @@ function requestVisitorToken(req) {
   return bodyToken || queryToken || getBearer(req) || '';
 }
 
+function ipv6Prefix64(ip) {
+  if (!net.isIPv6(ip)) return '';
+  const halves = ip.toLowerCase().split('::');
+  const left = halves[0] ? halves[0].split(':').filter(Boolean) : [];
+  const right = halves.length > 1 && halves[1] ? halves[1].split(':').filter(Boolean) : [];
+  const missing = Math.max(0, 8 - left.length - right.length);
+  const full = [...left, ...Array(missing).fill('0'), ...right].slice(0, 8);
+  return full.slice(0, 4).map((p) => p.padStart(4, '0')).join(':');
+}
+
 async function touchVisitorGeo(visitor, req) {
   const ip = getClientIp(req);
-  if (!ip) return visitor;
-  const geo = await lookupGeo(ip);
+  if (!ip || !isValidIp(ip)) return visitor;
+  const incomingPublic = !isPrivateIp(ip) && !isTrustedProxyIp(ip);
+  const prevIp = (visitor.ip || '').trim();
+  const prevPublic = Boolean(prevIp) && isValidIp(prevIp) && !isPrivateIp(prevIp) && !isTrustedProxyIp(prevIp);
+
+  // Never overwrite a real visitor IP with a private or proxy IP
+  if (!incomingPublic && prevPublic) return visitor;
+
+  // Keep IP stable when mobile dual-stack bounces IPv4 <-> IPv6 or rotates IPv6 /64 privacy address
+  let keepPrevIp = false;
+  if (prevPublic && incomingPublic) {
+    if (net.isIPv4(prevIp) && net.isIPv6(ip)) {
+      keepPrevIp = true;
+    } else if (net.isIPv6(prevIp) && net.isIPv6(ip) && ipv6Prefix64(prevIp) === ipv6Prefix64(ip)) {
+      keepPrevIp = true;
+    }
+  }
+
+  const targetIp = keepPrevIp ? prevIp : ip;
+  const geo = await lookupGeo(targetIp);
   const { rows } = await pool.query(
     `UPDATE visitors
         SET ip = $1,
@@ -88,7 +117,7 @@ async function touchVisitorGeo(visitor, req) {
             city = CASE WHEN $3 = '' THEN city ELSE $3 END
       WHERE id = $4
       RETURNING *`,
-    [geo.ip || ip, geo.province, geo.city, visitor.id]
+    [geo.ip || targetIp, geo.province, geo.city, visitor.id]
   );
   return rows[0] || visitor;
 }

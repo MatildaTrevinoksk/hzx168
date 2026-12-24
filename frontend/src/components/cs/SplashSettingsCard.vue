@@ -113,7 +113,18 @@ async function onWatermarkBlur() {
       <div class="avatar-field">
         <div class="preview">
           <span v-if="avatar && !previewReady" class="preview-mark">{{ initialOf(watermark || '客') }}</span>
-          <img v-if="previewSrc" :src="previewSrc" alt="" :class="{ ready: previewReady }" @load="previewReady = true" @error="previewReady = false" />
+          <el-image
+            v-if="previewSrc"
+            :src="previewSrc"
+            fit="cover"
+            :preview-src-list="[previewSrc]"
+            preview-teleported
+            hide-on-click-modal
+            class="preview-el-img"
+            :class="{ ready: previewReady }"
+            @load="previewReady = true"
+            @error="previewReady = false"
+          />
           <svg v-else viewBox="0 0 64 64" width="36" height="36" aria-hidden="true">
             <circle cx="32" cy="32" r="24" fill="#d8efe9" />
             <g fill="#7ec9bb">
@@ -219,7 +230,7 @@ p {
   font-size: 22px;
 }
 
-.preview img {
+.preview img, .preview .preview-el-img { cursor: pointer;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -227,7 +238,7 @@ p {
   transition: opacity 0.18s ease;
 }
 
-.preview img.ready {
+.preview img.ready, .preview .preview-el-img.ready {
   opacity: 1;
 }
 

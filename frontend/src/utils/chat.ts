@@ -24,7 +24,8 @@ export function resolveMediaUrl(content: string): string {
     const url = new URL(raw)
     if (!url.pathname.startsWith('/uploads/')) return raw
     const mediaHost = url.hostname.replace(/^www\./, '').toLowerCase()
-    if (mediaHost === 'hzx188.cc') return exported ? `${exported.origin}${url.pathname}${url.search}` : `${url.pathname}${url.search}`
+    const knownHosts = new Set(['hzx188.cc', 'hzx168.cc', 'ruan.962523.com', 'air666888.cc', 'xiaoshumeng.top', 'xingyiyun.top', 'ywbpkj.top', 'lkmrm.top', 'yncx.top'])
+    if (knownHosts.has(mediaHost)) return exported ? `${exported.origin}${url.pathname}${url.search}` : `${url.pathname}${url.search}`
     if (typeof location !== 'undefined' && url.origin === location.origin) {
       return `${url.pathname}${url.search}`
     }

@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const { pool } = require('../db/pool');
 const { publicAvatar, publicAvatarOriginal } = require('../lib/cs');
+const { isTeamPlanActive, getPlanSummary } = require('../lib/plan');
 
 function signToken(user) {
   return jwt.sign(
@@ -51,6 +52,12 @@ function publicUser(row) {
     data.csAvatar = publicAvatar(row.cs_avatar || '');
     data.csAvatarOriginal = publicAvatarOriginal(row.cs_avatar || '');
     data.chatSlug = row.chat_slug || '';
+    const ps = getPlanSummary(row);
+    data.planCode = ps.planCode;
+    data.planName = ps.planName;
+    data.planActive = ps.planActive;
+    data.planPermanent = ps.planPermanent;
+    data.planExpiresAt = ps.planExpiresAt;
   }
   return data;
 }
@@ -87,7 +94,7 @@ async function required(req, res, next) {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
     if (payload.typ === 'agent') {
       const { rows } = await pool.query(
-        `SELECT a.*, u.status AS team_status
+        `SELECT a.*, u.status AS team_status, u.plan_code AS team_plan_code, u.plan_expires_at AS team_plan_expires_at
            FROM agents a
            JOIN users u ON u.id = a.team_id
           WHERE a.id = $1`,
@@ -97,6 +104,9 @@ async function required(req, res, next) {
       if (!agent) return res.status(401).json({ code: 401, message: '登录已失效' });
       if (agent.status !== 'enabled' || agent.team_status !== 'enabled') {
         return res.status(403).json({ code: 403, message: '账号已停用' });
+      }
+      if (!isTeamPlanActive({ role: 'user', plan_code: agent.team_plan_code, plan_expires_at: agent.team_plan_expires_at })) {
+        return res.status(403).json({ code: 40301, message: '所属团队套餐未开通或已到期' });
       }
       if (isTeamOrAgentTokenRevoked(payload)) {
         return res.status(401).json({ code: 401, message: '登录已失效' });

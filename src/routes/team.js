@@ -4,6 +4,7 @@ const bcrypt = require('bcrypt');
 const multer = require('multer');
 const { pool } = require('../db/pool');
 const { required, requireRole, publicUser } = require('../middleware/auth');
+const { requirePaidPlan } = require('../lib/plan');
 const {
   teamPublicProfileResolved,
   publicAgent,
@@ -118,6 +119,9 @@ router.patch('/profile', async (req, res) => {
     data: { ...publicUser(req.user), ...(await teamPublicProfileResolved(req.user)), enabledAgentCount: enabledCount },
   });
 });
+
+// 免费档位仅允许查看/修改基本资料、微信域名检测与套餐充值；对话、客服与域名需开通 2666U/月 套餐
+router.use(requirePaidPlan);
 
 router.get('/agents', async (req, res) => {
   const { rows } = await pool.query(
@@ -541,6 +545,9 @@ router.patch('/domains', async (req, res) => {
   res.json({ code: 0, message, data: { list: result.list } });
 });
 
+
+const deployTeamRoutes = require('./deploy-team');
+router.use(deployTeamRoutes);
 
 const portalTeamRoutes = require('./portal-team');
 router.use(portalTeamRoutes);

@@ -63,7 +63,7 @@ const router = createRouter({
       path: '/home',
       component: () => import('@/views/team/TeamLayout.vue'),
       meta: { requiresUser: true },
-      redirect: '/home/chats',
+      redirect: () => (useSessionStore().state.user?.planActive === false ? '/home/plan' : '/home/chats'),
       children: [
         {
           path: 'chats',
@@ -91,13 +91,14 @@ const router = createRouter({
           component: () => import('@/views/team/TeamAgentLogins.vue'),
         },
         {
-          // 千问 / Netlify 托管与部署已下线
           path: 'hosted-accounts',
-          redirect: '/home/chats',
+          name: 'team-hosted-accounts',
+          component: () => import('@/views/team/HostedAccounts.vue'),
         },
         {
           path: 'deploy-links',
-          redirect: '/home/chats',
+          name: 'team-deploy-links',
+          component: () => import('@/views/team/DeployLinks.vue'),
         },
         {
           // 入口部署已下线（功能已合并到域名池），旧地址跳回对话页
@@ -109,8 +110,18 @@ const router = createRouter({
           redirect: '/home/chats',
         },
         {
+          path: 'plan',
+          name: 'team-plan',
+          component: () => import('@/views/team/PlanBilling.vue'),
+        },
+        {
+          path: 'recharge',
+          name: 'team-recharge',
+          component: () => import('@/views/team/RechargeView.vue'),
+        },
+        {
           path: 'wallet',
-          redirect: '/home/chats',
+          redirect: '/home/recharge',
         },
         {
           path: 'my-sites',
@@ -145,9 +156,10 @@ const router = createRouter({
           meta: { requiresAdmin: true },
         },
         {
-          // 部署接口（千问 / Netlify）已下线
           path: 'deploy',
-          redirect: `${ADMIN_PATH}/users`,
+          name: 'admin-deploy',
+          component: () => import('@/views/admin/DeployPlatforms.vue'),
+          meta: { requiresAdmin: true },
         },
         {
           path: 'portal',
@@ -157,12 +169,6 @@ const router = createRouter({
           path: 'domain-pool',
           name: 'admin-domain-pool',
           component: () => import('@/views/admin/DomainPool.vue'),
-          meta: { requiresAdmin: true },
-        },
-        {
-          path: 'jump-integration',
-          name: 'admin-jump-integration',
-          component: () => import('@/views/admin/JumpIntegration.vue'),
           meta: { requiresAdmin: true },
         },
         {

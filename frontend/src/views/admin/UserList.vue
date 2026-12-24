@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
@@ -198,6 +198,117 @@ async function saveRemark() {
   }
 }
 
+
+async function removeUser(user: PublicUser) {
+  try {
+    await ElMessageBox.confirm(
+      `确定要删除用户「${user.username}」吗？该用户的客服、会话和相关配置也会一并删除，此操作不可恢复。`,
+      '删除用户',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' },
+    )
+    await userApi.deleteUser(user.id)
+    ElMessage.success('用户已删除')
+    await load()
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    ElMessage.error(error instanceof Error ? error.message : '删除失败')
+  }
+}
+
+
+// 「编辑」弹窗：集中放置原来的行操作和重置密码
+const editVisible = ref(false)
+const editId = ref(0)
+const editUser = computed<PublicUser | null>(() => users.value.find((u) => u.id === editId.value) || null)
+
+function openEdit(user: PublicUser) {
+  editId.value = user.id
+  editVisible.value = true
+}
+
+const pwdVisible = ref(false)
+const pwdSaving = ref(false)
+const pwdDone = ref('')
+const pwdFormRef = ref<FormInstance>()
+const pwdForm = reactive({
+  id: 0,
+  username: '',
+  password: '',
+  confirm: '',
+})
+
+const pwdRules: FormRules = {
+  password: [
+    { required: true, message: '请输入新密码', trigger: 'blur' },
+    { min: 6, max: 64, message: '密码长度需为 6-64 位', trigger: 'blur' },
+  ],
+  confirm: [
+    {
+      validator: (_rule: unknown, value: string, callback: (e?: Error) => void) => {
+        if (value !== pwdForm.password) callback(new Error('两次输入的密码不一致'))
+        else callback()
+      },
+      trigger: 'blur',
+    },
+  ],
+}
+
+function genPassword() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+  const arr = new Uint32Array(12)
+  crypto.getRandomValues(arr)
+  const pwd = Array.from(arr, (n) => chars[n % chars.length]).join('')
+  pwdForm.password = pwd
+  pwdForm.confirm = pwd
+}
+
+function openResetPassword(user: PublicUser) {
+  pwdForm.id = user.id
+  pwdForm.username = user.username
+  pwdForm.password = ''
+  pwdForm.confirm = ''
+  pwdDone.value = ''
+  pwdVisible.value = true
+}
+
+async function saveResetPassword() {
+  const valid = await pwdFormRef.value?.validate().catch(() => false)
+  if (!valid) return
+  try {
+    await ElMessageBox.confirm(
+      '确定重置用户「' + pwdForm.username + '」的登录密码吗？重置后旧密码立即失效。',
+      '重置密码',
+      { type: 'warning', confirmButtonText: '确认重置', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  pwdSaving.value = true
+  try {
+    const result = await userApi.resetUserPassword(pwdForm.id, { password: pwdForm.password })
+    pwdDone.value = result.password
+    ElMessage.success('密码已重置')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '重置密码失败')
+  } finally {
+    pwdSaving.value = false
+  }
+}
+
+async function copyNewPassword() {
+  try {
+    await navigator.clipboard.writeText(pwdDone.value)
+    ElMessage.success('新密码已复制')
+  } catch {
+    ElMessage.error('复制失败，请手动复制')
+  }
+}
+
+async function removeUserFromEdit(user: PublicUser) {
+  await removeUser(user)
+  if (!users.value.some((u) => u.id === user.id)) editVisible.value = false
+}
+
 onMounted(load)
 </script>
 
@@ -206,7 +317,7 @@ onMounted(load)
     <div class="head">
       <div>
         <h2>用户管理</h2>
-        <p>启用或停用账号，设置坐席数量，并为用户添加备注</p>
+        <p>点击「编辑」可停用或启用账号、修改备注、设置坐席和余额、重置密码或删除用户</p>
       </div>
     </div>
 
@@ -239,6 +350,13 @@ onMounted(load)
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="套餐" width="130">
+          <template #default="{ row }">
+            <el-tag v-if="row.planActive === false" type="info" effect="light">免费档</el-tag>
+            <el-tag v-else-if="row.planPermanent" type="success" effect="light">正常（永久）</el-tag>
+            <el-tag v-else type="success" effect="light">2666U月付</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="坐席数量" width="120">
           <template #default="{ row }">{{ formatSeatQuota(row.seatQuota) }}</template>
         </el-table-column>
@@ -248,18 +366,9 @@ onMounted(load)
         <el-table-column label="注册时间" min-width="180">
           <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="240" fixed="right">
+        <el-table-column label="操作" width="100" fixed="right">
           <template #default="{ row }">
-            <el-button
-              :type="row.status === 'enabled' ? 'warning' : 'success'"
-              link
-              @click="toggleStatus(row)"
-            >
-              {{ row.status === 'enabled' ? '停用' : '启用' }}
-            </el-button>
-            <el-button type="primary" link @click="openRemark(row)">备注</el-button>
-            <el-button type="primary" link @click="openQuota(row)">坐席</el-button>
-            <el-button type="success" link @click="openBalance(row)">余额</el-button>
+            <el-button type="primary" link @click="openEdit(row)">编辑</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -278,12 +387,7 @@ onMounted(load)
           <p>备注：{{ row.remark || '—' }}</p>
           <p>注册时间：{{ formatTime(row.createdAt) }}</p>
           <div class="user-card-actions">
-            <el-button :type="row.status === 'enabled' ? 'warning' : 'success'" @click="toggleStatus(row)">
-              {{ row.status === 'enabled' ? '停用' : '启用' }}
-            </el-button>
-            <el-button type="primary" plain @click="openRemark(row)">备注</el-button>
-            <el-button @click="openQuota(row)">坐席</el-button>
-            <el-button type="success" plain @click="openBalance(row)">余额</el-button>
+            <el-button type="primary" plain @click="openEdit(row)">编辑</el-button>
           </div>
         </el-card>
       </div>
@@ -384,10 +488,85 @@ onMounted(load)
       </template>
     </el-dialog>
 
+    <el-dialog v-model="editVisible" title="编辑用户" width="92%" style="max-width: 460px">
+      <template v-if="editUser">
+        <div class="edit-head">
+          <strong>{{ editUser.username }}</strong>
+          <el-tag :type="editUser.status === 'enabled' ? 'success' : 'info'" effect="light" size="small">
+            {{ editUser.status === 'enabled' ? '已启用' : '已停用' }}
+          </el-tag>
+        </div>
+        <p class="edit-meta">
+          坐席数量：{{ formatSeatQuota(editUser.seatQuota) }} · 余额：{{ Number(editUser.balanceUsdt || 0).toFixed(2) }} USDT
+        </p>
+        <p class="edit-meta">备注：{{ editUser.remark || '—' }}</p>
+        <div class="edit-actions">
+          <el-button
+            :type="editUser.status === 'enabled' ? 'warning' : 'success'"
+            plain
+            @click="toggleStatus(editUser)"
+          >
+            {{ editUser.status === 'enabled' ? '停用' : '启用' }}
+          </el-button>
+          <el-button type="primary" plain @click="openRemark(editUser)">备注</el-button>
+          <el-button plain @click="openQuota(editUser)">坐席</el-button>
+          <el-button type="success" plain @click="openBalance(editUser)">余额</el-button>
+          <el-button type="warning" plain @click="openResetPassword(editUser)">重置密码</el-button>
+          <el-button type="danger" plain @click="removeUserFromEdit(editUser)">删除</el-button>
+        </div>
+      </template>
+      <template #footer>
+        <el-button @click="editVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="pwdVisible" title="重置密码" width="92%" style="max-width: 460px">
+      <template v-if="!pwdDone">
+        <el-form ref="pwdFormRef" :model="pwdForm" :rules="pwdRules" label-position="top">
+          <el-form-item label="用户">
+            <el-input :model-value="pwdForm.username" disabled />
+          </el-form-item>
+          <el-form-item label="新密码" prop="password">
+            <el-input v-model="pwdForm.password" placeholder="6-64 位，或点右侧随机生成" maxlength="64" autocomplete="new-password">
+              <template #append>
+                <el-button @click="genPassword">随机生成</el-button>
+              </template>
+            </el-input>
+          </el-form-item>
+          <el-form-item label="确认新密码" prop="confirm">
+            <el-input v-model="pwdForm.confirm" maxlength="64" autocomplete="new-password" />
+          </el-form-item>
+        </el-form>
+        <p class="quota-hint">重置后该用户需要用新密码登录，旧密码立即失效。</p>
+      </template>
+      <template v-else>
+        <p>用户「{{ pwdForm.username }}」的密码已重置为：</p>
+        <div class="pwd-done">
+          <code>{{ pwdDone }}</code>
+          <el-button type="primary" link @click="copyNewPassword">复制</el-button>
+        </div>
+        <p class="quota-hint">请把新密码告知该用户。关闭后将无法再次查看。</p>
+      </template>
+      <template #footer>
+        <template v-if="!pwdDone">
+          <el-button @click="pwdVisible = false">取消</el-button>
+          <el-button type="primary" :loading="pwdSaving" @click="saveResetPassword">确认重置</el-button>
+        </template>
+        <el-button v-else type="primary" @click="pwdVisible = false">完成</el-button>
+      </template>
+    </el-dialog>
+
   </div>
 </template>
 
 <style scoped>
+.edit-head { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.edit-meta { margin: 6px 0 0; color: var(--hz-muted); font-size: 13px; }
+.edit-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 16px; }
+.edit-actions .el-button { margin-left: 0; }
+.pwd-done { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
+.pwd-done code { font-size: 18px; letter-spacing: 1px; padding: 4px 10px; background: #f4f6f8; border-radius: 6px; }
+
 .bal-head { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #6b7c7c; }
 .bal-head strong { color: #1f2d3d; }
 .bal-cur { margin-left: auto; color: #2aa76a; font-weight: 600; }

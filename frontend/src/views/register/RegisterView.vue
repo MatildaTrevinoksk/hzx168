@@ -1,21 +1,47 @@
 <script setup lang="ts">
-import { nextTick, reactive, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage } from 'element-plus'
-import { Lock, Ticket, User } from '@element-plus/icons-vue'
+import { Lock, User } from '@element-plus/icons-vue'
 import AuthShell from '@/components/AuthShell.vue'
 import { useSessionStore } from '@/stores/session'
+import { fetchCaptchaConfig } from '@/api/auth'
+
+declare global {
+  interface Window {
+    turnstile?: {
+      render: (
+        el: HTMLElement,
+        opts: {
+          sitekey: string
+          action?: string
+          theme?: 'light' | 'dark' | 'auto'
+          callback?: (token: string) => void
+          'expired-callback'?: () => void
+          'error-callback'?: () => void
+        },
+      ) => string
+      reset: (widgetId?: string) => void
+      remove: (widgetId?: string) => void
+    }
+  }
+}
 
 const router = useRouter()
 const session = useSessionStore()
 const formRef = ref<FormInstance>()
 const loading = ref(false)
+const turnstileEl = ref<HTMLElement | null>(null)
+const turnstileToken = ref('')
+const captchaLoading = ref(true)
+const captchaError = ref('')
+let widgetId: string | undefined
+
 const form = reactive({
   username: '',
   password: '',
   confirmPassword: '',
-  inviteCode: '',
 })
 
 const rules: FormRules = {
@@ -41,23 +67,114 @@ const rules: FormRules = {
       trigger: 'blur',
     },
   ],
-  inviteCode: [{ required: true, message: '请输入邀请码', trigger: 'blur' }],
 }
+
+function loadTurnstileScript(): Promise<void> {
+  if (window.turnstile) return Promise.resolve()
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>('script[data-cf-turnstile="1"]')
+    if (existing) {
+      if (window.turnstile) {
+        resolve()
+        return
+      }
+      existing.addEventListener('load', () => resolve(), { once: true })
+      existing.addEventListener('error', () => reject(new Error('Cloudflare 验证脚本加载失败')), { once: true })
+      return
+    }
+    const script = document.createElement('script')
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+    script.async = true
+    script.defer = true
+    script.dataset.cfTurnstile = '1'
+    script.onload = () => resolve()
+    script.onerror = () => reject(new Error('Cloudflare 验证脚本加载失败'))
+    document.head.appendChild(script)
+  })
+}
+
+async function initTurnstile() {
+  captchaLoading.value = true
+  captchaError.value = ''
+  try {
+    const cfg = await fetchCaptchaConfig()
+    if (!cfg.siteKey) {
+      captchaError.value = '人机验证未配置，请联系管理员'
+      return
+    }
+    await loadTurnstileScript()
+    await nextTick()
+    if (!turnstileEl.value || !window.turnstile) {
+      captchaError.value = '验证组件初始化失败，请刷新页面'
+      return
+    }
+    widgetId = window.turnstile.render(turnstileEl.value, {
+      sitekey: cfg.siteKey,
+      action: 'register',
+      theme: 'light',
+      callback: (token: string) => {
+        turnstileToken.value = token
+        captchaError.value = ''
+      },
+      'expired-callback': () => {
+        turnstileToken.value = ''
+      },
+      'error-callback': () => {
+        turnstileToken.value = ''
+        captchaError.value = '验证加载异常，请点击刷新重试'
+      },
+    })
+  } catch (err) {
+    captchaError.value = err instanceof Error ? err.message : '人机验证加载失败'
+  } finally {
+    captchaLoading.value = false
+  }
+}
+
+function resetTurnstile() {
+  turnstileToken.value = ''
+  if (widgetId && window.turnstile) {
+    try {
+      window.turnstile.reset(widgetId)
+    } catch {
+      // ignore
+    }
+  }
+}
+
+onMounted(() => {
+  void initTurnstile()
+})
+
+onBeforeUnmount(() => {
+  if (widgetId && window.turnstile) {
+    try {
+      window.turnstile.remove(widgetId)
+    } catch {
+      // ignore
+    }
+  }
+})
 
 async function onSubmit() {
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) return
+  if (!turnstileToken.value) {
+    ElMessage.warning('请先完成 Cloudflare 人机验证')
+    return
+  }
   loading.value = true
   try {
     await session.register({
-      username: form.username,
+      username: form.username.trim(),
       password: form.password,
-      inviteCode: form.inviteCode,
+      turnstileToken: turnstileToken.value,
     })
-    ElMessage.success('注册成功')
+    ElMessage.success('注册成功，已默认开通免费档（一级团队）')
     await nextTick()
-    await router.replace('/home/chats')
+    await router.replace('/home/plan')
   } catch (error) {
+    resetTurnstile()
     ElMessage.error(error instanceof Error ? error.message : '注册失败')
   } finally {
     loading.value = false
@@ -66,7 +183,7 @@ async function onSubmit() {
 </script>
 
 <template>
-  <AuthShell title="创建账号" lead="必须填写有效邀请码才能注册">
+  <AuthShell title="开放注册" lead="无需邀请码，注册后默认为一级团队（免费档可免费使用微信域名检测）">
     <el-form
       ref="formRef"
       :model="form"
@@ -101,15 +218,26 @@ async function onSubmit() {
           </template>
         </el-input>
       </el-form-item>
-      <el-form-item label="邀请码" prop="inviteCode">
-        <el-input v-model="form.inviteCode" placeholder="请输入超级管理员发放的邀请码">
-          <template #prefix>
-            <el-icon><Ticket /></el-icon>
-          </template>
-        </el-input>
+      <el-form-item label="人机验证（Cloudflare）">
+        <div class="turnstile-box">
+          <div ref="turnstileEl" class="turnstile-widget" />
+          <div v-if="captchaLoading" class="captcha-tip">正在加载 Cloudflare 验证...</div>
+          <div v-if="captchaError" class="captcha-err">
+            {{ captchaError }}
+            <el-button type="primary" link size="small" @click="initTurnstile">重新加载</el-button>
+          </div>
+        </div>
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" class="full" :loading="loading" @click="onSubmit">注册</el-button>
+        <el-button
+          type="primary"
+          class="full"
+          :loading="loading"
+          :disabled="!turnstileToken"
+          @click="onSubmit"
+        >
+          立即注册
+        </el-button>
       </el-form-item>
     </el-form>
     <p class="foot">
@@ -124,6 +252,30 @@ async function onSubmit() {
   width: 100%;
   height: 44px;
   font-size: 16px;
+}
+
+.turnstile-box {
+  width: 100%;
+  min-height: 68px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.turnstile-widget {
+  min-height: 65px;
+}
+
+.captcha-tip {
+  font-size: 13px;
+  color: var(--hz-muted);
+}
+
+.captcha-err {
+  margin-top: 6px;
+  font-size: 13px;
+  color: #dc2626;
 }
 
 .foot {

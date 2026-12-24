@@ -2,12 +2,13 @@
 
 const express = require('express');
 const { required, requireRole } = require('../middleware/auth');
+const { requirePaidPlan } = require('../lib/plan');
 const { pool } = require('../db/pool');
 const site = require('../lib/site');
 const wechatBlock = require('../lib/wechat-block');
 
 const teamRouter = express.Router();
-teamRouter.use(required, requireRole('user'));
+teamRouter.use(required, requireRole('user'), requirePaidPlan);
 
 teamRouter.get('/', async (req, res) => {
   try {

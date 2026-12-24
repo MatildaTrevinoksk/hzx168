@@ -1,5 +1,6 @@
 const express = require('express');
 const crypto = require('crypto');
+const bcrypt = require('bcrypt');
 const { pool } = require('../db/pool');
 const { required, requireRole, publicUser } = require('../middleware/auth');
 const { listAdminDomains, allocateTeamDomain, removeTeamDomain } = require('../lib/cs');
@@ -30,6 +31,7 @@ router.get('/users', async (req, res) => {
           SELECT json_agg(g.platform ORDER BY g.platform)
             FROM team_platform_grants g
            WHERE g.team_id = u.id
+             AND g.platform NOT IN ('qwen', 'netlify')
         ), '[]'::json) AS platform_grants
          FROM users u
          ${where}
@@ -77,6 +79,63 @@ router.patch('/users/:id/status', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ code: 500, message: '更新状态失败' });
+  }
+});
+
+
+router.delete('/users/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) {
+    return res.status(400).json({ code: 400, message: '参数不正确' });
+  }
+  if (id === req.user.id) {
+    return res.status(400).json({ code: 400, message: '不能删除当前登录账号' });
+  }
+  try {
+    const { rows } = await pool.query(
+      `DELETE FROM users
+        WHERE id = $1 AND role = 'user'
+        RETURNING id, username`,
+      [id]
+    );
+    if (!rows[0]) {
+      return res.status(404).json({ code: 404, message: '用户不存在或不可删除' });
+    }
+    res.json({ code: 0, message: '用户已删除', data: rows[0] });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ code: 500, message: '删除用户失败' });
+  }
+});
+
+// 重置普通用户（role = 'user'）的登录密码。只允许重置 role = 'user' 的账号，超级管理员不在可重置范围内。
+router.post('/users/:id/reset-password', async (req, res) => {
+  const id = Number(req.params.id);
+  let password = req.body && req.body.password;
+  const generate = !!(req.body && req.body.generate);
+  if (!Number.isInteger(id)) {
+    return res.status(400).json({ code: 400, message: '参数不正确' });
+  }
+  if (generate || password === undefined || password === null || password === '') {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+    password = Array.from(crypto.randomBytes(12), (b) => chars[b % chars.length]).join('');
+  }
+  if (typeof password !== 'string' || password.length < 6 || password.length > 64) {
+    return res.status(400).json({ code: 400, message: '密码长度需为 6-64 位' });
+  }
+  try {
+    const hash = await bcrypt.hash(password, 12);
+    const { rows } = await pool.query(
+      `UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2 AND role = 'user' RETURNING id, username`,
+      [hash, id]
+    );
+    if (!rows[0]) {
+      return res.status(404).json({ code: 404, message: '用户不存在或不可重置' });
+    }
+    res.json({ code: 0, message: '密码已重置', data: { id: rows[0].id, username: rows[0].username, password } });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ code: 500, message: '重置密码失败' });
   }
 });
 
@@ -213,6 +272,27 @@ router.patch('/invite-codes/:id/status', async (req, res) => {
 });
 
 
+// 删除邀请码。删除后该码不能再用于注册；已用该码注册的用户不受影响。
+router.delete('/invite-codes/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) {
+    return res.status(400).json({ code: 400, message: '参数不正确' });
+  }
+  try {
+    const { rows } = await pool.query(
+      'DELETE FROM invite_codes WHERE id = $1 RETURNING id, code',
+      [id]
+    );
+    if (!rows[0]) {
+      return res.status(404).json({ code: 404, message: '邀请码不存在' });
+    }
+    res.json({ code: 0, message: '邀请码已删除', data: rows[0] });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ code: 500, message: '删除邀请码失败' });
+  }
+});
+
 router.patch('/users/:id/seat-quota', async (req, res) => {
   const id = Number(req.params.id);
   const seatQuota = req.body && req.body.seatQuota;
@@ -264,6 +344,9 @@ router.delete('/domains/:id', async (req, res) => {
 
 const domainPoolAdminRoutes = require('./domain-pool-admin');
 router.use(domainPoolAdminRoutes);
+
+const deployAdminRoutes = require('./deploy-admin');
+router.use(deployAdminRoutes);
 
 const jumpAdminRoutes = require('./jump-admin');
 router.use(jumpAdminRoutes);

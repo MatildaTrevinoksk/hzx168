@@ -135,6 +135,27 @@ async function onToggle(row: InviteCode) {
   }
 }
 
+async function onDelete(row: InviteCode) {
+  try {
+    await ElMessageBox.confirm(
+      '确定删除邀请码「' + row.code + '」吗？删除后该邀请码不能再用于注册，此操作不可恢复。',
+      '删除邀请码',
+      {
+        type: 'warning',
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+      },
+    )
+    await inviteApi.deleteInvite(row.id)
+    ElMessage.success('邀请码已删除')
+    if (invites.value.length === 1 && page.value > 1) page.value -= 1
+    await load()
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    ElMessage.error(error instanceof Error ? error.message : '删除失败')
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -186,7 +207,7 @@ onMounted(load)
         <el-table-column label="创建时间" min-width="180">
           <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="160" fixed="right">
+        <el-table-column label="操作" width="200" fixed="right">
           <template #default="{ row }">
             <el-button type="primary" link @click="copyCode(row.code)">复制</el-button>
             <el-button
@@ -196,6 +217,7 @@ onMounted(load)
             >
               {{ row.status === 'enabled' ? '停用' : '启用' }}
             </el-button>
+            <el-button type="danger" link @click="onDelete(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -221,6 +243,7 @@ onMounted(load)
             >
               {{ row.status === 'enabled' ? '停用' : '启用' }}
             </el-button>
+            <el-button type="danger" plain @click="onDelete(row)">删除</el-button>
           </div>
         </el-card>
       </div>

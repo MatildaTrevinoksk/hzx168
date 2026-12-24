@@ -154,36 +154,37 @@ function applyIncoming(message: ChatMessage, options?: { notify?: boolean }) {
     playNotifySound()
   }
   const existing = conversations.value.find((row) => row.id === message.conversationId)
+  const sameDetail = isActive && detail.value?.id === message.conversationId ? detail.value : null
   const unreadBump = !isActive && message.senderType === 'visitor' && !message.recalled ? 1 : 0
   mergeConversation({
     id: message.conversationId,
-    ownerType: existing?.ownerType || detail.value?.ownerType || 'team',
-    ownerId: existing?.ownerId || detail.value?.ownerId || 0,
-    teamId: existing?.teamId || detail.value?.teamId || 0,
-    visitorId: existing?.visitorId || detail.value?.visitorId || 0,
-    visitorPublicId: existing?.visitorPublicId || detail.value?.visitorPublicId || '',
-    ip: existing?.ip || detail.value?.ip,
-    province: existing?.province || detail.value?.province,
-    city: existing?.city || detail.value?.city,
-    deviceModel: existing?.deviceModel || detail.value?.deviceModel,
-    deviceOs: existing?.deviceOs || detail.value?.deviceOs,
-    deviceBrowser: existing?.deviceBrowser || detail.value?.deviceBrowser,
-    deviceType: existing?.deviceType || detail.value?.deviceType,
-    entryUrl: existing?.entryUrl || detail.value?.entryUrl || '',
-    remark: existing?.remark || detail.value?.remark || '',
-    reservedName: existing?.reservedName || detail.value?.reservedName || '',
-    reservedPhone: existing?.reservedPhone || detail.value?.reservedPhone || '',
-    reservedAt: existing?.reservedAt || detail.value?.reservedAt || null,
-    agentName: existing?.agentName || detail.value?.agentName || '',
-    agentUsername: existing?.agentUsername || detail.value?.agentUsername || '',
+    ownerType: existing?.ownerType || sameDetail?.ownerType || 'team',
+    ownerId: existing?.ownerId || sameDetail?.ownerId || 0,
+    teamId: existing?.teamId || sameDetail?.teamId || 0,
+    visitorId: existing?.visitorId || sameDetail?.visitorId || 0,
+    visitorPublicId: existing?.visitorPublicId || sameDetail?.visitorPublicId || '',
+    ip: existing?.ip || sameDetail?.ip || '',
+    province: existing?.province || sameDetail?.province || '',
+    city: existing?.city || sameDetail?.city || '',
+    deviceModel: existing?.deviceModel || sameDetail?.deviceModel || '',
+    deviceOs: existing?.deviceOs || sameDetail?.deviceOs || '',
+    deviceBrowser: existing?.deviceBrowser || sameDetail?.deviceBrowser || '',
+    deviceType: existing?.deviceType || sameDetail?.deviceType || '',
+    entryUrl: existing?.entryUrl || sameDetail?.entryUrl || '',
+    remark: existing?.remark || sameDetail?.remark || '',
+    reservedName: existing?.reservedName || sameDetail?.reservedName || '',
+    reservedPhone: existing?.reservedPhone || sameDetail?.reservedPhone || '',
+    reservedAt: existing?.reservedAt || sameDetail?.reservedAt || null,
+    agentName: existing?.agentName || sameDetail?.agentName || '',
+    agentUsername: existing?.agentUsername || sameDetail?.agentUsername || '',
     lastMessage: lastPreview(message),
     lastMessageAt: message.createdAt,
     unreadCount: isActive ? 0 : (existing?.unreadCount || 0) + unreadBump,
     visitorOnline: presence.isVisitorOnline(
       message.conversationId,
-      existing?.visitorOnline ?? detail.value?.visitorOnline,
+      existing?.visitorOnline ?? sameDetail?.visitorOnline,
     ),
-    createdAt: existing?.createdAt || detail.value?.createdAt || message.createdAt,
+    createdAt: existing?.createdAt || sameDetail?.createdAt || message.createdAt,
   })
 }
 
@@ -246,6 +247,7 @@ async function openConversation(item: Conversation) {
       props.api.getConversation(item.id),
       props.api.listMessages(item.id, { limit: 50 }),
     ])
+    if (activeId.value !== item.id) return
     detail.value = nextDetail
     messages.value = list
     presence.hydrateConversations([nextDetail, item])

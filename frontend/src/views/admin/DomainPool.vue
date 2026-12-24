@@ -17,6 +17,8 @@ const pool = ref<DomainPoolItem[]>([])
 const loadingPool = ref(false)
 const poolSelection = ref<DomainPoolItem[]>([])
 const removing = ref(false)
+const removingContinue = ref(false)
+const syncingExpiry = ref(false)
 const recheckingId = ref(0)
 const recheckingAll = ref(false)
 const recheckAllDone = ref(0)
@@ -24,6 +26,7 @@ const recheckAllTotal = ref(0)
 
 const selectedZoneCount = computed(() => zoneSelection.value.length)
 const selectedPoolCount = computed(() => poolSelection.value.length)
+const continueCount = computed(() => pool.value.filter((item) => item.wechatState === 'continue' || item.wechatStatus === '继续访问').length)
 const tokenMissing = computed(() => settings.value != null && !settings.value.token)
 
 function tagType(row: DomainPoolItem) {
@@ -177,6 +180,68 @@ async function recheckAll() {
   }
 }
 
+
+function formatExpiry(value?: string | null) {
+  if (!value) return '—'
+  const dt = new Date(value)
+  if (Number.isNaN(dt.getTime())) return '—'
+  const yyyy = dt.getFullYear()
+  const mm = String(dt.getMonth() + 1).padStart(2, '0')
+  const dd = String(dt.getDate()).padStart(2, '0')
+  const days = Math.ceil((dt.getTime() - Date.now()) / (24 * 60 * 60 * 1000))
+  if (days <= 0) return `${yyyy}-${mm}-${dd}（已到期）`
+  return `${yyyy}-${mm}-${dd}（剩${days}天）`
+}
+
+function expiryTagType(value?: string | null) {
+  if (!value) return 'info'
+  const dt = new Date(value)
+  if (Number.isNaN(dt.getTime())) return 'info'
+  const days = Math.ceil((dt.getTime() - Date.now()) / (24 * 60 * 60 * 1000))
+  if (days <= 0) return 'danger'
+  if (days <= 14) return 'warning'
+  return 'success'
+}
+
+async function removeContinueAll() {
+  if (!continueCount.value) {
+    ElMessage.info('当前没有继续访问域名')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确定要一键删除当前 ${continueCount.value} 个「继续访问」域名吗？将同时清理它们在 Cloudflare 的相关解析记录。`,
+      '一键删除继续访问域名',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  removingContinue.value = true
+  try {
+    const res = await poolApi.removeContinueDomains()
+    await loadPool()
+    ElMessage.success(`已删除 ${res.removedCount} 个继续访问域名`)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '删除失败')
+  } finally {
+    removingContinue.value = false
+  }
+}
+
+async function syncExpiry() {
+  syncingExpiry.value = true
+  try {
+    const res = await poolApi.syncExpiryDates(false)
+    await loadPool()
+    ElMessage.success(`已同步 ${res.updated}/${res.total} 个域名到期时间`)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '同步失败')
+  } finally {
+    syncingExpiry.value = false
+  }
+}
+
 async function remove(ids: number[]) {
   if (!ids.length) return
   try {
@@ -279,6 +344,12 @@ onMounted(() => {
           <p class="muted">可单条删除，也可勾选后批量删除。未通过检测的域名会留在这里，并写明原因，但不能当入口。</p>
         </div>
         <div class="actions">
+          <el-button plain :loading="syncingExpiry" :disabled="removing || !pool.length" @click="syncExpiry">
+            同步到期时间
+          </el-button>
+          <el-button type="warning" plain :loading="removingContinue" :disabled="removing || !continueCount" @click="removeContinueAll">
+            一键删除继续访问域名{{ continueCount ? `（${continueCount}）` : '' }}
+          </el-button>
           <el-button type="primary" plain :loading="recheckingAll" :disabled="removing || !pool.length" @click="recheckAll">
             全部复检{{ recheckingAll ? `（${recheckAllDone}/${recheckAllTotal}）` : '' }}
           </el-button>
@@ -304,6 +375,14 @@ onMounted(() => {
             <span v-else-if="row.httpsStatus === 'failed'">失败</span>
             <span v-else-if="row.usable">未准备</span>
             <span v-else>—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="到期时间" min-width="175">
+          <template #default="{ row }">
+            <el-tag v-if="row.expiresAt" :type="expiryTagType(row.expiresAt)" effect="plain" size="small">
+              {{ formatExpiry(row.expiresAt) }}
+            </el-tag>
+            <span v-else class="muted">—</span>
           </template>
         </el-table-column>
         <el-table-column label="检测结果" width="120">

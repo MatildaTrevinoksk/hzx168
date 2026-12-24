@@ -1,12 +1,100 @@
 const express = require('express');
+const QRCode = require('qrcode');
 const {
+  getSessionByTicket,
+  sessionPublicView,
+  confirmSession,
   resolvePublicLink,
+  renderBindPage,
   renderEmbedPage,
   renderLandingPage,
   renderMessagePage,
 } = require('../lib/deploy');
 
 const router = express.Router();
+
+function wantsJson(req) {
+  return req.query.format === 'json' || (req.headers.accept || '').includes('application/json');
+}
+
+async function qrImageFor(content) {
+  if (!content) return '';
+  try {
+    return await QRCode.toDataURL(content, {
+      width: 480,
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#16332f', light: '#ffffff' },
+    });
+  } catch (_) {
+    return '';
+  }
+}
+
+router.get('/bind/:ticket', async (req, res) => {
+  try {
+    let row = await getSessionByTicket(req.params.ticket);
+    if (!row) {
+      if (wantsJson(req)) return res.status(404).json({ code: 404, message: '二维码无效或已过期' });
+      return renderMessagePage(res, 404, '二维码无效', '二维码无效或已过期，请回到后台重新发起托管。');
+    }
+
+    const view = sessionPublicView(row);
+
+    if (wantsJson(req)) {
+      return res.json({
+        code: 0,
+        data: {
+          platform: view.platform,
+          platformName: view.platformName,
+          status: view.status,
+          qrContent: view.qrContent,
+          qrImage: await qrImageFor(view.qrContent),
+          accountName: view.accountName,
+          expiresAt: view.expiresAt,
+        },
+      });
+    }
+
+    return renderBindPage(res, row);
+  } catch (err) {
+    console.error(err);
+    if (wantsJson(req)) return res.status(500).json({ code: 500, message: '服务器错误' });
+    return renderMessagePage(res, 500, '服务器错误', '请稍后重试。');
+  }
+});
+
+// 兼容旧流程（豆包等人工确认场景）
+router.post('/bind/:ticket', express.urlencoded({ extended: false }), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await confirmSession(req.params.ticket, {
+      accountName: body.accountName,
+      displayName: body.displayName,
+      accountId: body.accountId,
+    });
+    if (result.error) {
+      if (wantsJson(req)) {
+        return res.status(result.error).json({ code: result.error, message: result.message });
+      }
+      const row = await getSessionByTicket(req.params.ticket);
+      if (!row) return renderMessagePage(res, 404, '二维码无效', result.message);
+      return renderBindPage(res, row, result.message);
+    }
+    if (wantsJson(req)) {
+      return res.json({
+        code: 0,
+        message: '托管成功',
+        data: { status: 'confirmed', accountId: result.account && result.account.id },
+      });
+    }
+    return renderBindPage(res, result.row);
+  } catch (err) {
+    console.error(err);
+    if (wantsJson(req)) return res.status(500).json({ code: 500, message: '托管失败' });
+    return renderMessagePage(res, 500, '服务器错误', '请稍后重试。');
+  }
+});
 
 router.get('/go/:publicId', async (req, res) => {
   try {
@@ -25,5 +113,6 @@ router.get('/go/:publicId', async (req, res) => {
     renderMessagePage(res, 500, '服务器错误', '请稍后重试。', { embeddable: true });
   }
 });
+
 
 module.exports = router;

@@ -6,6 +6,7 @@ const { collectDeviceInput } = require('./device');
 const image = require('./image');
 const { slug } = require('../db/migrate');
 const domainPool = require('./domain-pool');
+const { isTeamPlanActive } = require('./plan');
 
 const PUBLIC_ORIGIN = (process.env.PUBLIC_ORIGIN || 'https://hzx188.cc').replace(/\/$/, '');
 const VISITOR_ORIGIN = (process.env.VISITOR_ORIGIN || 'https://hzx188.cc').replace(/\/$/, '');
@@ -69,7 +70,7 @@ function requestHost(req) {
 }
 
 function isMainHost(host) {
-  return !host || host === 'hzx188.cc' || host === 'localhost';
+  return !host || host === 'hzx188.cc' || host === 'air666888.cc' || host === 'localhost';
 }
 
 function assignedDomainOf(row) {
@@ -775,11 +776,12 @@ async function getChannelBySlug(chatSlug, req) {
     [chatSlug]
   );
   if (userRes.rows[0]) {
+    if (!isTeamPlanActive(userRes.rows[0])) return null;
     if (host && !isMainHost(host)) return null;
     return { ownerType: 'team', owner: userRes.rows[0], teamId: userRes.rows[0].id, profile: teamPublicProfile(userRes.rows[0]) };
   }
   const agentRes = await pool.query(
-    `SELECT a.*, u.status AS team_status
+    `SELECT a.*, u.status AS team_status, u.plan_code AS team_plan_code, u.plan_expires_at AS team_plan_expires_at
        FROM agents a
        JOIN users u ON u.id = a.team_id
       WHERE a.chat_slug = $1`,
@@ -787,6 +789,7 @@ async function getChannelBySlug(chatSlug, req) {
   );
   const agent = agentRes.rows[0];
   if (!agent || agent.status !== 'enabled' || agent.team_status !== 'enabled') return null;
+  if (!isTeamPlanActive({ role: 'user', plan_code: agent.team_plan_code, plan_expires_at: agent.team_plan_expires_at })) return null;
   const domain = await getDomainByAgentId(agent.id);
   agent.chat_domain = domain;
 

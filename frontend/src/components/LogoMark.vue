@@ -22,7 +22,7 @@ withDefaults(defineProps<{
       </svg>
     </span>
     <span class="logo-text">
-      <strong>花知晓</strong>
+      <strong>air</strong>
       <small>{{ caption }}</small>
     </span>
   </div>

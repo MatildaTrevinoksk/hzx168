@@ -1,4 +1,4 @@
-export const APP_NAME = '花知晓管理系统'
+export const APP_NAME = 'air管理系统'
 export const ADMIN_PATH = '/34dd9ab41add8c7f'
 export const SESSION_KEY = 'hzx-session-v2'
 export const AGENT_SESSION_KEY = 'hzx-agent-session'
@@ -7,7 +7,7 @@ export function visitorTokenKey(slug: string) {
   return `hzx-visitor-token:${slug}`
 }
 
-export const PRIMARY_ORIGIN = 'https://hzx188.cc'
+export const PRIMARY_ORIGIN = 'https://air666888.cc'
 
 /**
  * 主站入口：主域名，以及新前端服务器暂时使用的 IP。
@@ -31,7 +31,7 @@ export function htmlExportConfig(): HtmlExportConfig | null {
   return { slug: cfg.slug, origin }
 }
 
-const MAIN_HOSTS = new Set(['hzx188.cc', '191.124.5.95'])
+const MAIN_HOSTS = new Set(['air666888.cc', 'hzx188.cc', '191.124.5.95'])
 
 export function isCustomChatHost(hostname = window.location.hostname) {
   if (htmlExportConfig()) return false
